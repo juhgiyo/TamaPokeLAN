@@ -13,6 +13,7 @@
 #include <Wire.h>
 #include "Arduino_GFX_Library.h"
 #include "TouchDrvCSTXXX.hpp"
+#include "touchdiag.h"
 #include "pin_config.h"
 #include "species.h"
 #include "dex.h"
@@ -51,6 +52,7 @@ Arduino_CO5300 *panel = new Arduino_CO5300(
 Arduino_Canvas *gfx = new Arduino_Canvas(LCD_WIDTH, LCD_HEIGHT, panel);
 
 TouchDrvCST92xx touch;
+#define TOUCH_ADDR 0x5A   // CST9217
 Pet pet;
 
 // sprite animado de la SD para la especie actual (si existe el archivo)
@@ -386,11 +388,25 @@ uint8_t btlMyAct = 0;        // host: our own action, latched until theirs lands
 // Every control laid out from here on is held to THIS by hit_test.
 #define UI_TAP_FINGER 94
 
+// Is y on this row of a list, counting half of the gap on either side as part of
+// it? The gaps used to belong to nobody, and "nobody" on most lists means "close
+// the screen" -- so a finger landing between two Mart rows left the Mart.
+static inline bool uiRowHit(int16_t y, int top, int h, int gap) {
+  return y >= top - gap / 2 && y <= top + h + gap / 2;
+}
+
 // The LAN battle button on the gym region chooser.
-#define LANBTN_W 190
-#define LANBTN_H UI_TAP_MIN
+// Reported from a board as the hardest button to press: it was 44 px tall, and a
+// tap just under it hit BACK and closed the screen. It draws at 60 now and is hit
+// over a whole finger, from under the last region row down to the BACK label.
+#define LANBTN_W 240
+#define LANBTN_H 60
 #define LANBTN_X (233 - LANBTN_W / 2)
 #define LANBTN_Y 336
+#define LANBTN_HIT_Y0 320
+#define LANBTN_HIT_Y1 (LANBTN_HIT_Y0 + UI_TAP_FINGER)
+#define LANBTN_HIT_PAD 20          // sideways; both LAN buttons use it
+#define LANBTN_BACK_Y 416          // the BACK label, below all of that
 
 // The BOX button is the hub in the middle of the party ring now (PSLOT_HUB_R),
 // so it has no rectangle of its own any more.
@@ -402,6 +418,10 @@ uint8_t btlMyAct = 0;        // host: our own action, latched until theirs lands
 #define PARTYCLOSE_H UI_TAP_MIN
 #define PARTYCLOSE_X 133
 #define PARTYCLOSE_W 200
+// CLOSE is hit from just under the ring to the bottom of the glass. NOT while a
+// newcomer is waiting for a slot: the button then lets it go for good, and a
+// near miss on that must do nothing.
+#define PARTYCLOSE_HIT_Y0 371
 
 // The confirm panel, in ONE place. Three callers draw it -- the evolve/farewell/
 // retire dialog on the main screen, and letting a banked creature go from the
@@ -528,9 +548,12 @@ uint8_t gymPage = 0;
 void gymRowRect(int i, int *x, int *y, int *w, int *h);
 // LAN remains attached to the trainer ladder; Explore is a peer destination on
 // the tile axis and no longer hides behind GYMS.
-#define GYMBTN_Y 380
-#define GYMBTN_W 190
-#define GYMBTN_H UI_TAP_MIN
+#define GYMBTN_Y 368
+#define GYMBTN_W 230
+#define GYMBTN_H 56
+// Everything under the last row is this button: there is nothing else down there,
+// and a miss used to close the ladder.
+#define GYMBTN_HIT_Y0 355
 #define GYMBTN_X (CX - GYMBTN_W / 2)
 int8_t btlTrainer = -1;      // index into TRAINERS, -1 = a one-off fight
 bool btlHard = false;
@@ -688,6 +711,10 @@ int flashIdxForDex(int16_t dex) {
   return (dex >= 1 && dex <= 9) ? IDX[dex] : -1;
 }
 
+// How far a finger may slide and still be a tap. The rim uses the same number
+// for "far enough to be a scroll", so there is no distance that is neither.
+#define TAP_SLOP 40
+
 #define CX 233  // centro de la pantalla redonda
 #define CY 233
 #define UI_R 233   // the glass is a CIRCLE, and every full-width layout must ask
@@ -733,7 +760,9 @@ void uiArc(int cx, int cy, int r, int a0, int a1, int w, uint16_t col) {
 // but handleTouch() and onSwipe() sit ~1000 lines above them.
 #define TILE_COUNT 7   // PLAYER . PARTY . [PET] . EXPLORE . MART . GYM . DEX
 #define TILE_PET 2
-#define RIM_R0 186     // a drag starting outside this radius pages, not swipes
+#define RIM_R0 186     // a drag starting outside this radius may page
+#define RIM_LEAVE 170  // and stops being a candidate if it comes in past this
+#define RIM_HOLD 120   // nearer the centre than this, an angle means nothing
 #define RIM_STEP 20    // degrees of arc per page
 #define RIM_BAR_R 222  // where the arc scrollbar is drawn
 // 2 to 5 o'clock. Angles are clockwise from 12, so this is the right flank --
@@ -848,8 +877,45 @@ static bool starterRegionDone = false;
 #define FEED_MENU_H 64
 // el CST9217 avisa por el pin INT cuando hay datos tactiles; lo usamos para no
 // leer el bus I2C mientras el chip esta dormido (esa lectura se colgaba ~1s)
-volatile bool gTouchIrq = false;
-void IRAM_ATTR touchIsr() { gTouchIrq = true; }
+//
+// The flag and the time it was raised are one record, so they are read and
+// cleared under one lock. "Test the flag, then clear it" is two steps, and an
+// edge landing between them is an edge nobody ever hears about.
+static portMUX_TYPE touchIrqMux = portMUX_INITIALIZER_UNLOCKED;
+static volatile bool gTouchIrq = false;
+static volatile uint32_t gTouchIrqAt = 0;   // first unread edge, for TOUCH
+
+void IRAM_ATTR touchIsr() {
+  portENTER_CRITICAL_ISR(&touchIrqMux);
+  if (!gTouchIrq) { gTouchIrq = true; gTouchIrqAt = millis(); }
+  portEXIT_CRITICAL_ISR(&touchIrqMux);
+}
+
+// Takes the pending interrupt, if there is one. The ONLY reader of the flag.
+static bool takeTouchIrq(uint32_t *at) {
+  portENTER_CRITICAL(&touchIrqMux);
+  bool pending = gTouchIrq;
+  *at = gTouchIrqAt;
+  gTouchIrq = false;
+  portEXIT_CRITICAL(&touchIrqMux);
+  return pending;
+}
+
+// Gives back one that could not be acted on, keeping its original time so the
+// latency it reports includes the retry.
+static void returnTouchIrq(uint32_t at) {
+  portENTER_CRITICAL(&touchIrqMux);
+  gTouchIrq = true;
+  gTouchIrqAt = at;
+  portEXIT_CRITICAL(&touchIrqMux);
+}
+
+// How many 20 ms polls an unanswered interrupt is kept for. Bounded, so a chip
+// that has really gone away does not have the bus probed at 50 Hz forever.
+#define TOUCH_NACK_RETRIES 10
+
+TouchDiag touchDiag;      // counters behind the TOUCH serial command
+bool touchLog = false;    // TOUCH LOG: print each press. Off, or it floods.
 uint32_t lastRender = 0;
 // proteccion del AMOLED: atenuado por inactividad
 uint32_t lastInteract = 0;
@@ -862,11 +928,15 @@ uint32_t choiceUntil = 0;   // se cierra solo a este millis
 int16_t tX0, tY0, tXl, tYl; // gesto en curso (inicio y ultima posicion)
 uint32_t tStart = 0;
 bool holdFired = false;
-// Rim-drag state. Decided at touch-down: a gesture that starts outside RIM_R0
-// is a scroll for its whole life, and never also resolves as a swipe or a tap.
-bool rimActive = false;
-bool rimMoved = false;
-float rimA0 = 0;
+// Rim-drag state. A gesture that starts outside RIM_R0 is a CANDIDATE scroll
+// until the finger has really travelled along the rim (see rimTrack); from then
+// on it is a scroll for the rest of its life and never also a swipe or a tap.
+bool rimActive = false;   // started on the rim, not yet ruled out
+bool rimMoved = false;    // confirmed: this gesture is a scroll
+bool rimLost = false;     // finger is too near the centre to have an angle
+float rimR = 0;           // radius it started at
+float rimA = 0;           // last angle read
+float rimTravel = 0;      // degrees travelled so far, signed, never wrapped
 int rimSteps = 0;
 
 // A factory reset has emptied NVS and we are waiting to restart into a new game.
@@ -907,6 +977,12 @@ void setup() {
   // tactil; el cuelgue del tactil dormido se resuelve gateando por INT, ver
   // handleTouch).
   Wire.setTimeOut(50);
+  // That is the BUS timeout. SensorLib reads with requestFrom() + readBytes(),
+  // and readBytes() waits on Stream's own one -- setTimeout, small "o" -- which
+  // defaults to 1000 ms. A dozing CST9217 that answered short therefore froze
+  // the whole loop for exactly one second. requestFrom() is synchronous, so the
+  // bytes are already here or never will be. (socquique/TamaPoke v1.21, #46)
+  Wire.setTimeout(20);
 
   // CRITICO: encender la alimentacion del panel (BLDO1=OLED VDD 3.3V) ANTES de
   // inicializar el display. Si el PMU se reseteo (drenaje total), este rail
@@ -921,7 +997,7 @@ void setup() {
   touch.setPins(TP_RESET, TP_INT);
   bool touchOk = false;
   for (int i = 0; i < 3 && !touchOk; i++) {  // a veces falla al primer intento
-    touchOk = touch.begin(Wire, 0x5A, IIC_SDA, IIC_SCL);
+    touchOk = touch.begin(Wire, TOUCH_ADDR, IIC_SDA, IIC_SCL);
     if (!touchOk) delay(150);
   }
   if (!touchOk) Serial.println("CST9217 not detected");
@@ -1121,7 +1197,9 @@ void loop() {
   // sprites grandes el dibujo tarda mas, asi que se deja colchon)
   if (now - lastRender >= (uint32_t)((gameOpen || sackOpen || spdOpen) ? 85 : 100)) {
     lastRender = now;
+    uint32_t r0 = millis();
     render();
+    touchDiag.frame(millis() - r0);
   }
 }
 
@@ -1456,6 +1534,15 @@ void handleSerial() {
                   pet.savePending() ? 1 : 0);
     nvsReport("health");
     Serial.println("DONE");
+  } else if (line == "TOUCH") {
+    // Prints and RESETS, so two of them bracket whatever was done in between.
+    touchReport();
+    touchDiag = TouchDiag();
+    Serial.println("DONE");
+  } else if (line == "TOUCH LOG") {
+    touchLog = !touchLog;
+    Serial.printf("touch log %s\n", touchLog ? "on" : "off");
+    Serial.println("DONE");
   } else if (line == "STATS") {
     // A stable per-board label, for the web installer's backup history so two
     // devices' saves can be told apart. The efuse MAC is fixed in silicon and
@@ -1487,18 +1574,109 @@ bool inPetZone(int16_t x, int16_t y) {
   return x > 110 && x < 356 && y > 95 && y < 310;
 }
 
+// See touchdiag.h for what each figure is for.
+void touchReport() {
+  const TouchDiag &d = touchDiag;
+  Serial.printf("poll n=%lu gapmax=%lums on '%s' over50=%lu over100=%lu over250=%lu\n",
+                (unsigned long)d.polls, (unsigned long)d.gapMax,
+                SCREEN_NAME[d.gapScreen % SCR_COUNT], (unsigned long)d.over50,
+                (unsigned long)d.over100, (unsigned long)d.over250);
+  Serial.printf("irq->read n=%lu avg=%lums max=%lums readmax=%lums nack=%lu dropped=%lu\n",
+                (unsigned long)d.irqs, (unsigned long)(d.irqs ? d.irqSum / d.irqs : 0),
+                (unsigned long)d.irqMax, (unsigned long)d.readMax,
+                (unsigned long)d.nacks, (unsigned long)d.dropped);
+  Serial.printf("render n=%lu avg=%lums max=%lums\n", (unsigned long)d.frames,
+                (unsigned long)(d.frames ? d.frameSum / d.frames : 0),
+                (unsigned long)d.frameMax);
+  Serial.printf("presses=%lu ghosts=%lu\n", (unsigned long)d.presses,
+                (unsigned long)d.ghosts);
+}
+
+// Follows a gesture that began on the rim and pages once it is clearly a scroll.
+//
+// Starting on the rim used to be enough, and it swallowed two other gestures. A
+// tap that wobbled 6 degrees (21 px) was discarded as a scroll, though a tap is
+// allowed 40 px anywhere else. And a swipe that began at the edge paged instead:
+// the angle was read all the way across the panel, where passing the centre
+// flips it by 180 degrees, so one swipe could jump nine pages.
+//
+// So the finger has to go ALONG the rim, further than a tap may slide, and
+// mostly along rather than inwards. Until then it can still be anything.
+static void rimTrack(int16_t x, int16_t y) {
+  float dx = x - CX, dy = y - CY;
+  float r = sqrtf(dx * dx + dy * dy);
+  if (!rimMoved && r < RIM_LEAVE) { rimActive = false; return; }   // a swipe, then
+  if (r < RIM_HOLD) { rimLost = true; return; }
+  float a = uiRimAngle(x, y);
+  if (rimLost) { rimLost = false; rimA = a; return; }   // resume from here
+  // Accumulated step by step rather than measured from the start: a difference
+  // from the start wraps at 180 degrees, which ran a long drag BACKWARDS.
+  float d = a - rimA;
+  while (d > 180.0f) d -= 360.0f;
+  while (d < -180.0f) d += 360.0f;
+  rimA = a;
+  rimTravel += d;
+  if (!rimMoved) {
+    float along = fabsf(rimTravel) * 0.01745329f * r;
+    if (along < TAP_SLOP || along < 2.0f * fabsf(r - rimR)) return;
+    rimMoved = true;
+  }
+  int want = (int)(rimTravel / RIM_STEP);
+  while (rimSteps < want) { onRim(1); rimSteps++; }
+  while (rimSteps > want) { onRim(-1); rimSteps--; }
+}
+
 // el toque se resuelve al LEVANTAR el dedo para distinguir tap de deslizar
 void handleTouch() {
   static uint32_t lastPoll = 0;
-  if (millis() - lastPoll < 20) return;  // 50 Hz le sobra a un dedo
-  lastPoll = millis();
+  uint32_t now = millis();
+  if (now - lastPoll < 20) return;  // 50 Hz le sobra a un dedo
+  if (lastPoll) touchDiag.poll(now - lastPoll, uiCurrentScreen());
+  lastPoll = now;
   // solo tocamos el bus si el chip aviso por INT o si el dedo sigue abajo (hay
   // que detectar el levantamiento). Leer el CST9217 dormido se colgaba ~1s y
   // congelaba el loop entero; SensorLib no respeta el timeout de Wire.
-  if (!gTouchIrq && !wasPressed) return;
-  gTouchIrq = false;
+  uint32_t irqAt = 0;
+  bool irq = takeTouchIrq(&irqAt);
+  if (!irq && !wasPressed) return;
+  // An address-only cycle first, to WAKE the chip: reading a dozing CST9217 is
+  // what hung for 1000 ms. Measured upstream over ~470 reads: 5 stalls a minute
+  // without it, 0 with it. (socquique/TamaPoke v1.11, #16)
+  //
+  // Upstream just returns when nobody answers, having already cleared the flag,
+  // so with no finger being tracked the "retry" never came and the tap was lost.
+  // The interrupt is handed back instead.
+  static uint8_t nacks = 0;
+  Wire.beginTransmission(TOUCH_ADDR);
+  if (Wire.endTransmission() != 0) {
+    touchDiag.nacks++;
+    if (irq) {
+      if (++nacks <= TOUCH_NACK_RETRIES) returnTouchIrq(irqAt);
+      else { nacks = 0; touchDiag.dropped++; }
+    }
+    return;
+  }
+  nacks = 0;
   int16_t x, y;
+  uint32_t readAt = millis();
   bool pressed = touch.getPoint(&x, &y, 1) > 0;
+  uint32_t readMs = millis() - readAt;
+  if (readMs > touchDiag.readMax) touchDiag.readMax = readMs;
+  if (irq) touchDiag.irq(readAt - irqAt);
+  static uint32_t releasedAt = 0;
+  if (pressed && !wasPressed) {
+    touchDiag.presses++;
+    if (touchLog)
+      Serial.printf("touch down %d,%d on '%s' wait=%lums\n", x, y,
+                    SCREEN_NAME[uiCurrentScreen() % SCR_COUNT],
+                    (unsigned long)(irq ? readAt - irqAt : 0));
+  } else if (!pressed && wasPressed) {
+    releasedAt = now;
+  } else if (!pressed && now - releasedAt > 100) {
+    // The chip also interrupts on lift-off, hence the 100 ms: that is the tail
+    // of a press we did see, not one we missed.
+    touchDiag.ghosts++;
+  }
 
   // saco de entrenamiento: cada toque cuenta al instante (aporrear rapido)
   if (sackOpen) {
@@ -1516,13 +1694,14 @@ void handleTouch() {
     tY0 = tYl = y;
     tStart = millis();
     holdFired = false;
-    // A drag that STARTS on the rim is a scroll, not a swipe. Deciding it at
-    // touch-down rather than on release is what keeps it unambiguous: the
-    // finger never has to be told afterwards what it meant.
+    // Only a drag that STARTS on the rim can page; rimTrack() decides whether
+    // this one does.
     rimActive = uiOnRim(x, y) && uiRimPages() > 1;
-    rimA0 = uiRimAngle(x, y);
+    rimR = sqrtf((float)((x - CX) * (x - CX) + (y - CY) * (y - CY)));
+    rimA = uiRimAngle(x, y);
+    rimTravel = 0;
     rimSteps = 0;
-    rimMoved = false;
+    rimMoved = rimLost = false;
     swallowGesture = (dimStage > 0) || screenOff;  // si estaba a oscuras, solo despierta
     if (screenOff) pet.setScreenOff(false);        // waking the screen wakes it
     screenOff = false;
@@ -1530,15 +1709,7 @@ void handleTouch() {
   } else if (pressed) {  // sigue apoyado
     tXl = x;
     tYl = y;
-    if (rimActive && !swallowGesture) {
-      float d = uiRimAngle(x, y) - rimA0;
-      while (d > 180.0f) d -= 360.0f;
-      while (d < -180.0f) d += 360.0f;
-      if (d > 6.0f || d < -6.0f) rimMoved = true;
-      int want = (int)(d / RIM_STEP);
-      while (rimSteps < want) { onRim(1); rimSteps++; }
-      while (rimSteps > want) { onRim(-1); rimSteps--; }
-    }
+    if (rimActive && !swallowGesture) rimTrack(x, y);
     // pulsacion larga sin moverse sobre el bicho -> dialogo de soltar
     //
     // Gated on the MAIN screen, not on a hand-maintained list of screens to
@@ -1564,7 +1735,7 @@ void handleTouch() {
     if (!holdFired && !swallowGesture) {
       if (abs(dx) > 80 && abs(dy) < 70 && dt < 800) onSwipe(dx > 0 ? 1 : -1);
       else if (abs(dy) > 80 && abs(dx) < 70 && dt < 800) onSwipeV(dy > 0 ? 1 : -1);
-      else if (dt < 1500 && abs(dx) < 40 && abs(dy) < 40) onTap(tX0, tY0);
+      else if (dt < 1500 && abs(dx) < TAP_SLOP && abs(dy) < TAP_SLOP) onTap(tX0, tY0);
     }
     rimActive = false;
   }
@@ -1777,7 +1948,8 @@ void renderBoxDetail() {
 void uiButtonHeights(int *out, int max, int *n) {
   // What a control is worth is what you can HIT, not what it draws: the home
   // icons are a 72 px graphic inside a 94 px disc.
-  const int h[] = { PSLOT_HUB_R * 2, PSLOT_R * 2, PARTYCLOSE_H, LANBTN_H,
+  const int h[] = { PSLOT_HUB_R * 2, PSLOT_R * 2, 465 - PARTYCLOSE_HIT_Y0,
+                    LANBTN_HIT_Y1 - LANBTN_HIT_Y0, 466 - GYMBTN_HIT_Y0,
                     BTL_CELL_H + BTL_HIT_PAD * 2,
                     EXPLORE_BTN_H + EXPLORE_BTN_PAD * 2, BTN_HIT * 2 };
   int c = (int)(sizeof(h) / sizeof(h[0]));
@@ -1810,6 +1982,14 @@ void uiButtonAt(int i, int *cx, int *cy, int *half) {
   if (half) *half = BTN_HALF;
 }
 
+// Is this tap the LAN button? `chooser` is the region chooser's, else the one under
+// the gym ladder.
+bool uiLanBtnHit(int16_t x, int16_t y, bool chooser) {
+  int half = (chooser ? LANBTN_W : GYMBTN_W) / 2 + LANBTN_HIT_PAD;
+  if (x < CX - half || x > CX + half) return false;
+  return chooser ? (y >= LANBTN_HIT_Y0 && y <= LANBTN_HIT_Y1) : y >= GYMBTN_HIT_Y0;
+}
+
 void gymHeaderRects(int *pillTop, int *pillBot, int *rowTop) {
   if (pillTop) *pillTop = GYMDIF_Y;
   if (pillBot) *pillBot = GYMDIF_Y + GYMDIF_H;
@@ -1819,15 +1999,17 @@ void gymHeaderRects(int *pillTop, int *pillBot, int *rowTop) {
 void partyButtonRects(int *boxTop, int *boxBot, int *closeTop, int *closeBot) {
   if (boxTop) *boxTop = PSLOT_CY - PSLOT_HUB_R;
   if (boxBot) *boxBot = PSLOT_CY + PSLOT_HUB_R;
-  if (closeTop) *closeTop = PARTYCLOSE_Y;
-  if (closeBot) *closeBot = PARTYCLOSE_Y + PARTYCLOSE_H;
+  if (closeTop) *closeTop = PARTYCLOSE_HIT_Y0;
+  if (closeBot) *closeBot = 465;
 }
 
 // Which of the detail sheet's two buttons a tap landed on. One answer for the
 // party and the box, off the same PDET_* constants the sheet is DRAWN with, so
 // the graphic and the hit area cannot drift apart.
 bool monSheetBtn(int16_t x, int16_t y, bool left) {
-  if (y < PDET_BTN_Y || y > PDET_BTN_Y + PDET_BTN_H) return false;
+  // Taller than drawn, with only read-outs above and below; a miss used to close
+  // the sheet. RELEASE may share it because RELEASE asks first.
+  if (y < PDET_BTN_Y - 16 || y > PDET_BTN_Y + PDET_BTN_H + 14) return false;
   int x0 = left ? PDET_L_X : PDET_R_X;
   int w = left ? PDET_L_W : PDET_R_W;
   return x >= x0 && x <= x0 + w;
@@ -1921,7 +2103,7 @@ void partyTap(int16_t x, int16_t y) {
     }
     for (int i = 0; i < MOVE_SLOTS; i++) {   // tap a move to change it
       int ry = 78 + i * 52;
-      if (x < 70 || x > 396 || y < ry || y > ry + 50) continue;
+      if (x < 70 || x > 396 || !uiRowHit(y, ry, 50, 2)) continue;
       movePickParty = partyDetail;
       movePickSlot = i;
       movePickPage = 0;
@@ -1942,8 +2124,12 @@ void partyTap(int16_t x, int16_t y) {
     return;
   }
   // exit button, and the top band, both always work
-  if ((y >= PARTYCLOSE_Y && y <= PARTYCLOSE_Y + PARTYCLOSE_H &&
-       x >= PARTYCLOSE_X && x <= PARTYCLOSE_X + PARTYCLOSE_W) || y < 34) {
+  bool onClose = partyPick
+      ? (y >= PARTYCLOSE_Y && y <= PARTYCLOSE_Y + PARTYCLOSE_H &&
+         x >= PARTYCLOSE_X && x <= PARTYCLOSE_X + PARTYCLOSE_W)
+      : (y >= PARTYCLOSE_HIT_Y0 &&
+         x >= PARTYCLOSE_X - 20 && x <= PARTYCLOSE_X + PARTYCLOSE_W + 20);
+  if (onClose || y < 34) {
     if (partyPick) {                 // declined the swap: the pet is let go
       partyPick = false;
       pet.clearEnded();
@@ -2041,7 +2227,7 @@ void onTap(int16_t x, int16_t y) {
     }
     for (int i = 0; i < starterCountShown(pet.region); i++) {
       int ry = STARTER_ROW_Y + i * (STARTER_ROW_H + STARTER_ROW_GAP);
-      if (x >= 70 && x <= 396 && y >= ry && y <= ry + STARTER_ROW_H) {
+      if (x >= 70 && x <= 396 && uiRowHit(y, ry, STARTER_ROW_H, STARTER_ROW_GAP)) {
         pet.chooseStarter(starterOf(pet.region, (uint8_t)i));
         sfxPlay(SFX_TAP);
         break;
@@ -2060,7 +2246,7 @@ void onTap(int16_t x, int16_t y) {
       sfxPlay(SFX_TAP);
       return;
     }
-    if (y >= EXPLORE_DIF_Y && y <= EXPLORE_DIF_Y + EXPLORE_DIF_H) {
+    if (y > EXPLORE_REGION_Y + EXPLORE_REGION_H && y < EXPLORE_BTN_Y - EXPLORE_BTN_PAD) {
       exploreHard = !exploreHard;
       sfxPlay(SFX_TAP);
       return;
@@ -2090,7 +2276,7 @@ void onTap(int16_t x, int16_t y) {
       return;
     }
     // the avatar is the only other live target; everything else backs out
-    if (playerPage == 0 && x > CX - 40 && x < CX + 40 && y > 70 && y < 146) {
+    if (playerPage == 0 && x > CX - 60 && x < CX + 60 && y >= 68 && y < 146) {
       pet.avatar = (uint8_t)((pet.avatar + 1) % AVATAR_COUNT);
       pet.saveNow();
       sfxPlay(SFX_TAP);
@@ -2116,25 +2302,23 @@ void onTap(int16_t x, int16_t y) {
       sfxPlay(SFX_TAP);
       return;
     }
-    if (y >= LANBTN_Y && y <= LANBTN_Y + LANBTN_H &&
-        x >= LANBTN_X && x <= LANBTN_X + LANBTN_W) {   // LAN battle
+    if (uiLanBtnHit(x, y, true)) {   // LAN battle
       gymOpen = false; gymPick = false;
       lan.state = LINK_OFF;
       lanOpen = true;
       sfxPlay(SFX_TAP);
       return;
     }
-    if (y > 380) { gymOpen = false; gymPick = false; }
+    if (y > LANBTN_HIT_Y1) { gymOpen = false; gymPick = false; }
     return;
   }
   if (gymOpen) {
-    if (y >= GYMDIF_Y && y <= GYMDIF_Y + GYMDIF_H) {   // the difficulty pill
+    if (y >= GYMDIF_Y - 24 && y <= GYMDIF_Y + GYMDIF_H + 2) {   // the difficulty pill, title included
       gymHard = !gymHard;
       sfxPlay(SFX_TAP);
       return;
     }
-    if (x >= GYMBTN_X && x <= GYMBTN_X + GYMBTN_W &&
-        y >= GYMBTN_Y && y <= GYMBTN_Y + GYMBTN_H) {
+    if (uiLanBtnHit(x, y, false)) {
       gymOpen = false;
       lan.state = LINK_OFF;
       lanOpen = true;
@@ -2146,7 +2330,7 @@ void onTap(int16_t x, int16_t y) {
       if (idx >= TRAINER_COUNT) break;
       int rx, ry, rw, rh;
       gymRowRect(i, &rx, &ry, &rw, &rh);
-      if (x < rx || x > rx + rw || y < ry || y > ry + rh) continue;
+      if (x < rx || x > rx + rw || !uiRowHit(y, ry, rh, 6)) continue;
       if (!gymUnlocked(idx, gymHard)) { sfxPlay(SFX_DENY); return; }
       sfxPlay(SFX_TAP);
       gymOpen = false;
@@ -2164,12 +2348,12 @@ void onTap(int16_t x, int16_t y) {
   if (pet.hasLearnOffer()) {
     for (int i = 0; i < MOVE_SLOTS; i++) {
       int ry = LEARN_ROW_Y(i);
-      if (x < 70 || x > 396 || y < ry || y > ry + 50) continue;
+      if (x < 70 || x > 396 || !uiRowHit(y, ry, 50, 6)) continue;
       sfxPlay(SFX_TAP);
       pet.acceptLearn(i);
       return;
     }
-    if (x >= 70 && x <= 396 && y >= LEARN_SKIP_Y && y <= LEARN_SKIP_Y + 44) {
+    if (x >= 70 && x <= 396 && y >= LEARN_SKIP_Y - 8 && y <= LEARN_SKIP_Y + 86) {
       sfxPlay(SFX_TAP);
       pet.declineLearn();
     }
@@ -2182,7 +2366,7 @@ void onTap(int16_t x, int16_t y) {
     for (int i = 0; i < 3; i++) {   // all three train something now
       int ry = TRAIN_ROW_Y(i);
       if (x < TRAIN_X + 18 || x > TRAIN_X + TRAIN_W - 18) continue;
-      if (y < ry || y > ry + TRAIN_ROW_H) continue;
+      if (!uiRowHit(y, ry, TRAIN_ROW_H, TRAIN_ROW_GAP)) continue;
       sfxPlay(SFX_TAP);
       trainOpen = false;
       if (i == 0) startSack();
@@ -2203,7 +2387,7 @@ void onTap(int16_t x, int16_t y) {
     for (int i = 0; i < MENU_ROWS; i++) {
       int ry = MENU_ROW_Y(i);
       if (x < MENU_X + 18 || x > MENU_X + MENU_W - 18) continue;
-      if (y < ry || y > ry + MENU_ROW_H) continue;
+      if (!uiRowHit(y, ry, MENU_ROW_H, MENU_ROW_GAP)) continue;
       sfxPlay(SFX_TAP);
       menuOpen = false;
       if (i == 0) { cardOpen = true; cardPage = 1; }   // straight to the stats page
@@ -2225,7 +2409,7 @@ void onTap(int16_t x, int16_t y) {
       uint8_t idx = movePickPage * MOVE_PICK_PER_PAGE + i;
       if (idx >= n) break;
       int ry = MOVE_PICK_Y(i);
-      if (x < 70 || x > 396 || y < ry || y > ry + 50) continue;
+      if (x < 70 || x > 396 || !uiRowHit(y, ry, 50, 8)) continue;
       sfxPlay(SFX_TAP);
       // Swapping for a move already in another slot would silently duplicate
       // it, so trade the two slots instead of overwriting.
@@ -2276,7 +2460,7 @@ void onTap(int16_t x, int16_t y) {
     else if (cardPage == 2) {
       for (int i = 0; i < MOVE_SLOTS; i++) {   // tap a slot to change it
         int ry = MOVE_ROW_Y(i);
-        if (x < 70 || x > 396 || y < ry || y > ry + 50) continue;
+        if (x < 70 || x > 396 || !uiRowHit(y, ry, 50, 8)) continue;
         sfxPlay(SFX_TAP);
         movePickParty = 0;      // the live pet
         movePickSlot = i;
@@ -2325,9 +2509,9 @@ void onTap(int16_t x, int16_t y) {
     return;
   }
   if (feedMenuUntil) {       // selector de comida
-    if (millis() < feedMenuUntil && y >= FEED_MENU_Y && y <= FEED_MENU_Y + FEED_MENU_H &&
-        x >= FEED_MENU_X && x <= FEED_MENU_X + FEED_MENU_W) {
-      int item = (x - FEED_MENU_X) / (FEED_MENU_W / 4);
+    if (millis() < feedMenuUntil && y >= FEED_MENU_Y - 12 && y <= FEED_MENU_Y + FEED_MENU_H + 12 &&
+        x >= FEED_MENU_X - 12 && x <= FEED_MENU_X + FEED_MENU_W + 12) {
+      int item = x < FEED_MENU_X ? 0 : (x - FEED_MENU_X) / (FEED_MENU_W / 4);
       if (item > 3) item = 3;
       if (item == 3) pet.feedCandy();
       else pet.feedBerry(item);
@@ -2582,8 +2766,8 @@ uint8_t uiCurrentScreen() {
 //   that means "next page" and the gesture that means "exit" are different
 //   gestures, which they never were before.
 //
-//   THE RIM is paging. A drag that starts outside RIM_R0 pages whatever is in
-//   front of you, and CLAMPS at both ends. This is what frees the horizontal
+//   THE RIM is paging. A drag that starts outside RIM_R0 and FOLLOWS the rim
+//   pages whatever is in front of you, and CLAMPS at both ends. This is what frees the horizontal
 //   axis -- A and C only work as a pair, and this is the joint.
 //
 // Vertical stays depth: up opens, down goes back.
@@ -3632,36 +3816,38 @@ void renderClock() {
 }
 
 void clockTap(int16_t x, int16_t y) {
-  if (y >= 190 && y <= 248) {  // fila de botones +/-
-    if (x >= 104 && x < 162) clockH = (clockH + 23) % 24;
-    else if (x >= 170 && x < 228) clockH = (clockH + 1) % 24;
-    else if (x >= 252 && x < 310) clockM = (clockM + 59) % 60;
-    else if (x >= 318 && x < 376) clockM = (clockM + 1) % 60;
+  // Every hit area here is larger than its drawing: the pills are 30 px tall, the
+  // smallest thing on any screen, and nothing else lives in the space around them.
+  if (y >= 180 && y <= 256) {  // fila de botones +/-
+    if (x >= 92 && x < 166) clockH = (clockH + 23) % 24;
+    else if (x >= 166 && x < 240) clockH = (clockH + 1) % 24;
+    else if (x >= 240 && x < 314) clockM = (clockM + 59) % 60;
+    else if (x >= 314 && x < 388) clockM = (clockM + 1) % 60;
     return;
   }
-  if (y >= LANG_PILL_Y && y <= LANG_PILL_Y + LANG_PILL_H) {
-    if (x >= 34 && x < 130) {                  // interruptor de sonido
+  if (y >= LANG_PILL_Y - 30 && y <= LANG_PILL_Y + LANG_PILL_H + 6) {
+    if (x < 138) {                  // interruptor de sonido
       audioSetEnabled(!audioEnabled());
       if (audioEnabled()) sfxPlay(SFX_TAP);    // confirma al encender
       return;
     }
-    if (x >= VOL_MINUS_X && x < VOL_MINUS_X + VOL_BTN_W) {
+    if (x >= VOL_MINUS_X - 8 && x < VOL_MINUS_X + VOL_BTN_W + 16) {
       if (audioVolume() > 0) audioSetVolume(audioVolume() - 1);
       sfxPlay(SFX_TAP);                        // so the new level is audible
       return;
     }
-    if (x >= VOL_PLUS_X && x < VOL_PLUS_X + VOL_BTN_W) {
+    if (x >= VOL_PLUS_X - 10 && x < VOL_PLUS_X + VOL_BTN_W + 6) {
       if (audioVolume() < 10) audioSetVolume(audioVolume() + 1);
       sfxPlay(SFX_TAP);
       return;
     }
-    if (x >= LANG_PILL_X && x < LANG_PILL_X + LANG_PILL_W) {  // cicla idioma
+    if (x >= LANG_PILL_X - 6) {  // cicla idioma
       setLang((Lang)((gLang + 1) % LANG_COUNT));
       sfxPlay(SFX_TAP);
       return;
     }
   }
-  if (y >= 340 && y <= 388 && x >= 133 && x <= 333) { applyClock(); return; }
+  if (y >= 336 && y <= 404 && x >= 113 && x <= 353) { applyClock(); return; }
 }
 
 // llama + numero de racha arriba a la izquierda
@@ -4952,9 +5138,13 @@ static void drawBtlBack() {
   gfx->print(T(S_BACK));
 }
 
+// Below the grid there is only this bar, so all of it down to the bezel counts.
+static bool btlBackHit(int16_t x, int16_t y) {
+  return y > BTL_HIT_Y1(2) && x >= BTL_BACK_X - 20 && x <= BTL_BACK_X + BTL_BACK_W + 20;
+}
+
 static bool btlBackTap(int16_t x, int16_t y) {
-  if (x < BTL_BACK_X || x > BTL_BACK_X + BTL_BACK_W ||
-      y < BTL_BACK_Y || y > BTL_BACK_Y + BTL_BACK_H) return false;
+  if (!btlBackHit(x, y)) return false;
   btlMenu = 0;
   sfxPlay(SFX_TAP);
   return true;
@@ -5058,8 +5248,7 @@ void battleTap(int16_t x, int16_t y) {
     // otherwise, invisible but tappable, which is exactly the "modal that
     // leaks a miss through" shape CLAUDE.md section 4 warns about.
     if (millis() - lanWaitSince >= LAN_QUIT_AFTER_MS &&
-        x >= BTL_BACK_X && x <= BTL_BACK_X + BTL_BACK_W &&
-        y >= BTL_BACK_Y && y <= BTL_BACK_Y + BTL_BACK_H) {
+        btlBackHit(x, y)) {
       sfxPlay(SFX_TAP);
       lanQuitConfirm = true;
     }
@@ -5545,16 +5734,16 @@ void renderPick() {
 }
 
 void pickTap(int16_t x, int16_t y) {
-  if (y >= PICK_GO_Y && y <= PICK_GO_Y + PICK_BTN_H &&
-      x >= PICK_BACK_X && x <= PICK_BACK_X + PICK_BTN_W) {   // BACK
+  // Both buttons are hit from under the cells to the bottom of the glass.
+  const bool onBar = y >= PICK_GO_Y - 24;
+  if (onBar && x >= PICK_BACK_X - 20 && x <= PICK_BACK_X + PICK_BTN_W) {   // BACK
     sfxPlay(SFX_TAP);
     pickOpen = false;
     if (pickTrainer == PICK_LAN) { lanOpen = true; }
     else { gymOpen = true; }
     return;
   }
-  if (y >= PICK_GO_Y && y <= PICK_GO_Y + PICK_BTN_H &&
-      x >= PICK_GO_X && x <= PICK_GO_X + PICK_BTN_W) {
+  if (onBar && x >= PICK_GO_X && x <= PICK_GO_X + PICK_BTN_W + 20) {
     uint8_t cap = squadCap(pickTrainer, pickHard);
     if (pickChosen() == 0 || pickChosen() > cap) return;   // GO stays inert
     sfxPlay(SFX_TAP);
@@ -5584,7 +5773,7 @@ void pickTap(int16_t x, int16_t y) {
     if (drawn >= PICK_PER_PAGE) break;
     int cx0 = PICK_X(drawn), cy0 = PICK_Y(drawn);
     drawn++;
-    if (x < cx0 || x > cx0 + PICK_CELL_W || y < cy0 || y > cy0 + PICK_CELL_H) continue;
+    if (x < cx0 || x > cx0 + PICK_CELL_W || !uiRowHit(y, cy0, PICK_CELL_H, 6)) continue;
     squadMask ^= (1 << n);
     sfxPlay(SFX_TAP);
     return;
@@ -5728,7 +5917,7 @@ void lanTap(int16_t x, int16_t y) {
       lan.state == LINK_LOST) {
     for (int i = 0; i < 2; i++) {
       int by = 120 + i * 70;
-      if (x < 90 || x > 376 || y < by || y > by + 56) continue;
+      if (x < 90 || x > 376 || !uiRowHit(y, by, 56, 14)) continue;
       sfxPlay(SFX_TAP);
       lanWantHost = (i == 0);
       lanOpen = false;
@@ -5822,7 +6011,7 @@ void renderGyms() {
   gfx->drawRoundRect(GYMBTN_X, GYMBTN_Y, GYMBTN_W, GYMBTN_H, 11, UI_INK);
   gfx->setTextColor(UI_INK);
   gfx->setTextSize(2);
-  gfx->setCursor(GYMBTN_X + (GYMBTN_W - (int)strlen(T(S_LAN)) * 12) / 2, GYMBTN_Y + 14);
+  gfx->setCursor(GYMBTN_X + (GYMBTN_W - (int)strlen(T(S_LAN)) * 12) / 2, GYMBTN_Y + GYMBTN_H / 2 - 8);
   gfx->print(T(S_LAN));
   uiChrome();
   gfx->flush();
@@ -5911,6 +6100,10 @@ static int eggRegionTap(int16_t x, int16_t y) {
 // a button. The dots must clear the LAN button below and the last row above.
 static_assert(RPICK_DOTS_Y + RPICK_DOT_R < LANBTN_Y,
               "the region-chooser page dots overlap the LAN button");
+static_assert(LANBTN_HIT_Y0 > RPICK_Y(RPICK_PER_PAGE - 1) + RPICK_H + 5,
+              "the LAN button's hit area reaches into the last region row");
+static_assert(GYMBTN_HIT_Y0 > GYM_ROW_Y(GYM_ROWS - 1) + GYM_ROW_H,
+              "the LAN button's hit area reaches into the last gym row");
 static_assert(RPICK_DOTS_Y - RPICK_DOT_R > RPICK_Y(RPICK_PER_PAGE - 1) + RPICK_H,
               "the region-chooser page dots overlap the last region row");
 
@@ -6017,7 +6210,7 @@ static void renderRegionPick(uint8_t mode) {
     gfx->drawRoundRect(LANBTN_X, LANBTN_Y, LANBTN_W, LANBTN_H, 11, UI_INK);
     gfx->setTextColor(UI_INK);
     gfx->setTextSize(2);
-    gfx->setCursor(CX - strlen(T(S_LAN)) * 6, LANBTN_Y + 14);
+    gfx->setCursor(CX - strlen(T(S_LAN)) * 6, LANBTN_Y + LANBTN_H / 2 - 8);
     gfx->print(T(S_LAN));
   }
   if (pages > 1) {                        // dots: which page of regions this is
@@ -6031,7 +6224,7 @@ static void renderRegionPick(uint8_t mode) {
   if (mode != RPICK_FOR_START) {          // first boot has nowhere to go back to
     gfx->setTextColor(UI_INK_SOFT);
     gfx->setTextSize(2);
-    gfx->setCursor(CX - strlen(T(S_BACK)) * 6, 392);
+    gfx->setCursor(CX - strlen(T(S_BACK)) * 6, forGyms ? LANBTN_BACK_Y : 392);
     gfx->print(T(S_BACK));
   }
   uiChrome();
@@ -6048,7 +6241,7 @@ static int regionPickTap(int16_t x, int16_t y, uint8_t mode) {
   for (uint8_t row = 0; row < RPICK_PER_PAGE; row++) {
     uint8_t i = (uint8_t)(rpickPage * RPICK_PER_PAGE + row);
     if (i >= nreg) break;
-    if (y >= RPICK_Y(row) && y <= RPICK_Y(row) + RPICK_H) {
+    if (uiRowHit(y, RPICK_Y(row), RPICK_H, 10)) {
       if (mode != RPICK_FOR_GYMS && !regionAvailable(i)) {
         sfxPlay(SFX_DENY);      // locked: say no out loud rather than do nothing
         return -1;
@@ -6436,7 +6629,7 @@ void bagTap(int16_t x, int16_t y) {
     uint8_t idx = (uint8_t)(bagPage * BAG_PER_PAGE + i);
     if (idx >= n) break;
     int ry = BAG_ROW_Y(i);
-    if (x < 76 || x > 390 || y < ry || y > ry + 50) continue;
+    if (x < 76 || x > 390 || !uiRowHit(y, ry, 50, 8)) continue;
     ItemKey k = bag.keyAt(idx);
     if (!itemUsableInField(k) || pet.isEgg()) { sfxPlay(SFX_DENY); return; }
     if (!bagUseOnPet(k)) { sfxPlay(SFX_DENY); bagSay("%s", T(S_ITEM_NOUSE)); return; }
@@ -6567,7 +6760,7 @@ void martTap(int16_t x, int16_t y) {
     uint8_t idx = (uint8_t)(martPage * MART_PER_PAGE + i);
     if (idx >= n) break;
     int ry = MART_ROW_Y(i);
-    if (x < 76 || x > 390 || y < ry || y > ry + 50) continue;
+    if (x < 76 || x > 390 || !uiRowHit(y, ry, 50, 10)) continue;
     ItemKey k = martKeyAt(idx);
     if (pet.wallet < itemEntry(k).price) { sfxPlay(SFX_DENY); return; }
     martConfirmItem = k;
@@ -6988,6 +7181,9 @@ void renderKeyboard() {
 }
 
 void keyboardTap(int16_t x, int16_t y) {
+  // Division truncates towards ZERO, so everything up to one key above or left
+  // of the grid still came out as row or column 0: tapping the name box typed.
+  if (x < KB_X || y < KB_Y) return;
   int col = (x - KB_X) / KB_W, row = (y - KB_Y) / KB_H;
   if (col < 0 || col >= KB_COLS || row < 0 || row >= 5) return;
   int i = row * KB_COLS + col;
@@ -7123,6 +7319,7 @@ void galleryTap(int16_t x, int16_t y) {
     galleryPmd.unload();
     return;
   }
+  if (x < GAL_X || y < GAL_Y) return;   // truncation again, see keyboardTap()
   int c = (x - GAL_X) / GAL_CELL, r = (y - GAL_Y) / GAL_CELL;
   if (c < 0 || c > 3 || r < 0 || r > 3) return;
   int16_t dex = GAL_LO + galleryPage * GAL_PER_PAGE + r * 4 + c;
