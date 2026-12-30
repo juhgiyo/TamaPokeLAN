@@ -467,6 +467,13 @@ On hardware, verify over the serial console (115200):
   actionable: the board never used to say what it was doing. `flush_test`
   asserts the crumb names the screen actually on the panel, since a report that
   points at the wrong screen is worse than none.
+- `TOUCH` prints the touch latency counters **and resets them**, so two of them
+  bracket whatever you did in between. `gapmax`/`over100` are how long nobody was
+  reading the panel and on which screen, `readmax` near 1000 means the dozing-chip
+  stall is back, `ghosts` counts interrupts with no finger left to read -- taps
+  that began and ended inside one frame. `TOUCH LOG` prints every press with its
+  coordinates, which is how to check the panel's calibration against a button.
+  `touchdiag.h` says what each figure is for
 - `SPEC <dex>` `LVL <n>` `IV <a> <d> <s> <h>` `HATCH` `SHINY` `EGGS` (20 eggs) `GAL`
 - `MISS <n>` set the care mistakes (`desc=` on STATS); each one delays every
   evolution by a level, so `MISS 0` forgives a neglected start
@@ -1592,6 +1599,13 @@ because nothing else can catch what they catch:
   language only.
 
 Run them after touching `pet.cpp`, `battle.cpp`, `i18n.cpp` or any render path.
+
+**`gesture_test` and `layout_test` cover touch.** The first drives real drags
+through `handleTouch()`: the wake-up probe, a refused probe not losing its tap,
+and the rim -- a scroll has to travel ALONG the rim further than a tap may slide
+(`TAP_SLOP`), so an edge swipe or a wobbly tap is no longer taken for one. The
+second renders each screen, records the outlines the canvas actually drew, and
+taps those. A new screen with buttons gets a line in it.
 
 **`swipe_test` exists because the same bug was shipped four times** -- the move
 picker, the player card, the gym list and the box each closed on a horizontal

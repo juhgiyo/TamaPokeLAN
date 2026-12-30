@@ -145,8 +145,8 @@ int main(){
   // mistake: a button sized to fit its label rather than a finger. This holds
   // every primary control to one minimum so the fourth report does not happen.
   {
-    int h[8], n = 0;
-    uiButtonHeights(h, 8, &n);
+    int h[16], n = 0;
+    uiButtonHeights(h, 16, &n);
     int small = 0;
     for (int i = 0; i < n; i++) if (h[i] < 44) small++;
     printf("      button heights:");
@@ -220,16 +220,15 @@ int main(){
   // firmware through uiTapFinger(), because a test that retypes the threshold
   // it is enforcing proves nothing.
   //
-  // THREE controls are still under it and cannot grow where they are: the party
-  // CLOSE bar and the LAN button have no room below a full screen, and the
+  // ONE control is still under it and cannot grow where it is: a taller
   // battle grid cell would push the grid off the panel. The home icons DO reach
   // it -- they draw at 72 px inside a 94 px hit disc, which is the usual answer
-  // here. The count is asserted so a FOURTH cannot appear quietly.
+  // here. The count is asserted so a SECOND cannot appear quietly.
   {
     const int FINGER = uiTapFinger();
     const double PPMM = 466.0 / 1.75 / 25.4;
-    int h[8], n = 0;
-    uiButtonHeights(h, 8, &n);
+    int h[16], n = 0;
+    uiButtonHeights(h, 16, &n);
     int under = 0, tiny = 0;
     printf("      primary controls:");
     for (int i = 0; i < n; i++) printf(" %d(%.1fmm)", h[i], h[i] / PPMM);
@@ -239,7 +238,7 @@ int main(){
       if (h[i] < 44) tiny++;
     }
     ck(tiny == 0, "no control is below the hard floor");
-    ck(under <= 3, "and no FOURTH control has dropped below the finger floor");
+    ck(under <= 1, "and no SECOND control has dropped below the finger floor");
 
     // The home icons are round and their hit area is a DISC that is bigger than
     // the graphic, so the honest question is whether THAT clears the bezel.

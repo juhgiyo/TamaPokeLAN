@@ -34,6 +34,11 @@ public:
   uint16_t textColor = 0xFFFF;
   uint8_t textSize = 1;
   volatile bool frameReady = false;
+  // Every outlined shape drawn while recording. That outline is what a player
+  // sees as a button, so layout_test taps THESE rather than a copy of the layout.
+  struct Shape { int x, y, w, h; bool round; };
+  bool recording = false;
+  std::vector<Shape> shapes;
 
   Arduino_Canvas(int16_t w, int16_t h, Arduino_CO5300 *p)
       : _w(w), _h(h), _panel(p), fb(w * h, 0) {}
@@ -69,6 +74,7 @@ public:
         if (x * x + y * y <= r * r) px(x0 + x, y0 + y, c);
   }
   void drawCircle(int x0, int y0, int r, uint16_t c) {
+    if (recording) shapes.push_back({ x0 - r, y0 - r, 2 * r + 1, 2 * r + 1, true });
     if (r <= 0) return;
     int f = 1 - r, ddx = 1, ddy = -2 * r, x = 0, y = r;
     px(x0, y0 + r, c); px(x0, y0 - r, c); px(x0 + r, y0, c); px(x0 - r, y0, c);
@@ -92,6 +98,7 @@ public:
     return dx * dx + dy * dy <= r * r;
   }
   void fillRoundRect(int x, int y, int w, int h, int r, uint16_t c) {
+    if (recording) shapes.push_back({ x, y, w, h, false });
     if (w <= 0 || h <= 0) return;
     r = std::min(r, std::min(w / 2, h / 2));
     for (int j = y; j < y + h; j++)
@@ -99,6 +106,7 @@ public:
         if (inRR(i, j, x, y, w, h, r)) px(i, j, c);
   }
   void drawRoundRect(int x, int y, int w, int h, int r, uint16_t c) {
+    if (recording) shapes.push_back({ x, y, w, h, false });
     if (w <= 0 || h <= 0) return;
     r = std::min(r, std::min(w / 2, h / 2));
     for (int j = y; j < y + h; j++)

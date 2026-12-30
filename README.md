@@ -170,7 +170,7 @@ the navigation — three axes, one meaning each, everywhere:
 | **Horizontal swipe** | move along the **tile axis**: `PLAYER · PARTY · [PET] · EXPLORE · MART · GYM · POKÉDEX`. It **bumps** at both ends and never closes anything. |
 | **Swipe up** | go **deeper** — from the pet, its stat card |
 | **Swipe down** | go **back**, one level, from anywhere |
-| **Drag the rim** | **page** whatever is in front of you (the arc scrollbar at 2–5 o'clock) |
+| **Drag along the rim** | **page** whatever is in front of you (the arc scrollbar at 2–5 o'clock) |
 
 - **Tap the name** at the top opens the **menu** (Pokédex / Bag / Settings).
 - **Tap the creature** to pet it. **Long press (3 s)** opens the **release**
@@ -727,6 +727,7 @@ runaway-ready state) · `WIPE` (factory reset → new game) · `BEEP` (audio tes
 `BAG` (list it) · `GIVE <key> [n]` (stock it) · `WILD` / `WILD HARD` (force an
 encounter) ·
 `TIME <epoch>` / `RTCSET <epoch>` · `HEALTH` (uptime + heap for the soak test) ·
+`TOUCH` (touch latency counters; prints and resets) · `TOUCH LOG` (print each press) ·
 `LS` / `PUT` (SD files).
 
 To test fast: lower `PET_TICK_MS`, `MINUTES_PER_LEVEL` and `FAREWELL_AGE_MIN` in `pet.h`.

@@ -39,6 +39,13 @@ inline int digitalPinToInterrupt(int p) { return p; }
 // attaches. Warn rather than overwrite silently, so a second one is not another
 // afternoon of wondering why the panel ignores you.
 inline void (*g_isr)() = nullptr;
+// One thread here, so the ISR lock has nothing to exclude.
+struct portMUX_TYPE {};
+#define portMUX_INITIALIZER_UNLOCKED {}
+#define portENTER_CRITICAL(m) ((void)(m))
+#define portEXIT_CRITICAL(m) ((void)(m))
+#define portENTER_CRITICAL_ISR(m) ((void)(m))
+#define portEXIT_CRITICAL_ISR(m) ((void)(m))
 inline void attachInterrupt(int pin, void (*fn)(), int) {
   if (g_isr && g_isr != fn)
     fprintf(stderr, "emu: attachInterrupt(pin %d) displaced the previous handler\n", pin);
@@ -133,8 +140,24 @@ esp_reset_reason_t emuResetReason();
 inline esp_reset_reason_t esp_reset_reason() { return emuResetReason(); }
 extern FakeESP ESP;
 
+// Records what the touch path does to the bus. nackNext makes the next N address
+// cycles go unanswered; an answered one wakes the fake CST9217 (asleep), which is
+// the behaviour handleTouch() depends on.
 struct FakeWire {
+  int streamTimeout = 1000;   // Stream's default, the 1 s stall
+  int nackNext = 0;
+  int probes = 0;
+  uint8_t probeAddr = 0;
+  bool asleep = false;
   void begin(int, int) {}
   void setTimeOut(int) {}
+  void setTimeout(int ms) { streamTimeout = ms; }
+  void beginTransmission(uint8_t a) { probeAddr = a; }
+  uint8_t endTransmission() {
+    probes++;
+    if (nackNext > 0) { nackNext--; return 2; }   // 2 = address NACK
+    asleep = false;
+    return 0;
+  }
 };
 extern FakeWire Wire;
