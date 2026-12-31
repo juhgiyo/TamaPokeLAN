@@ -63,10 +63,12 @@ bool GbSynth::busy() const {
 
 void GbSynth::render(int16_t *out, size_t n, uint8_t master) {
   if (master > 10) master = 10;
-  // Headroom for three voices at once: each can reach 15, and the sum is
-  // divided so a full chord cannot clip. 1500 per unit of master keeps a single
-  // voice comfortably audible without the mix distorting.
-  const int32_t scale = (int32_t)master * 150;
+  // Loudness is heard in ratios, not differences. A straight 150-per-step scale
+  // put only 8 dB between 4 and 10, so the setting seemed to do nothing to the
+  // battle music, and 10 clipped it. These steps are about 3 dB each, and the top
+  // one is the loudest that the two music voices (11 + 12) reach unclipped.
+  static const int16_t LEVEL[11] = { 0, 50, 72, 104, 151, 218, 317, 459, 666, 966, 1400 };
+  const int32_t scale = LEVEL[master];
   for (size_t i = 0; i < n; i++) {
     int32_t mix = 0;
     for (int c = 0; c < GB_VOICES; c++) {
