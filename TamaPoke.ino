@@ -101,6 +101,7 @@ uint8_t galleryPage = 0;    // GAL_PAGES paginas de GAL_PER_PAGE
 int16_t galleryDetail = 0;  // dex en vista detalle, 0 = rejilla
 
 bool screenOff = false;       // pulsacion corta del boton PWR
+uint32_t screenOffs = 0;      // times PWR has switched it off since boot (TOUCH)
 bool cardOpen = false;        // ficha del bicho (deslizar vertical)
 bool kbOpen = false;
 enum : uint8_t { KB_PET = 0, KB_TRAINER };
@@ -1132,6 +1133,7 @@ void loop() {
     pwrPoll();
     if (pwrShortPressed()) {
       screenOff = !screenOff;
+      if (screenOff) screenOffs++;
       pet.setScreenOff(screenOff);   // asleep only if it is also night
       if (!screenOff) lastInteract = now;
     }
@@ -1599,6 +1601,10 @@ void touchReport() {
                 (unsigned long)d.frameMax);
   Serial.printf("presses=%lu ghosts=%lu\n", (unsigned long)d.presses,
                 (unsigned long)d.ghosts);
+  // Both since boot, not since the last TOUCH: whoever saw the screen go dark is
+  // rarely the one who had just typed it.
+  Serial.printf("pwr badreads=%lu screenoffs=%lu\n", (unsigned long)pwrBadReads(),
+                (unsigned long)screenOffs);
   // push must stay under two refreshes or a frame can still tear
   const PanelDiag &p = panelDiag;
   uint32_t ms = millis() - p.since;
