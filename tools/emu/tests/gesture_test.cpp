@@ -26,6 +26,8 @@ void uiTileGo(int i); int uiTileIndex(); uint8_t uiRimPages();
 void gymRowRect(int i, int *x, int *y, int *w, int *h);
 extern Pet pet;
 extern TouchDiag touchDiag;
+extern Arduino_CO5300 *panel;
+extern uint8_t dimStage;
 extern bool gymOpen, gymPick, galleryOpen, galleryPick, pickOpen, menuOpen;
 extern uint8_t gymPage, galleryPage, galleryRegion;
 extern int16_t galleryDetail;
@@ -72,6 +74,18 @@ int main(){
   ck(TouchDrvCST92xx::asleepReads==0, "so it is never read while asleep");
   ck(menuOpen, "and the tap that woke it still counts");
   menuOpen=false;
+
+  // ---- touching must not blink the panel. loop() read the clock, the touch was
+  // stamped a few ms later, and "idle for" came out negative -- so an unsigned
+  // 49 days, and the deepest dim for one frame on every press and release.
+  step();
+  uint8_t lit=panel->brightness;
+  panel->dimmest=255; TouchDrvCST92xx::readMs=4;
+  for(int i=0;i<5;i++){ down(233,20); up(); }
+  TouchDrvCST92xx::readMs=0;
+  printf("      lit at %u, dimmest while tapping %u\n",lit,panel->dimmest);
+  ck(lit>=100 && panel->brightness==lit && panel->dimmest>=lit, "a press or release never dims the panel");
+  menuOpen=false; step();
 
   // One edge only, then the bus refuses twice. Nothing else will ever announce
   // this finger, so the interrupt has to survive the refusal.

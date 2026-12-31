@@ -473,7 +473,9 @@ On hardware, verify over the serial console (115200):
   stall is back, `ghosts` counts interrupts with no finger left to read -- taps
   that began and ended inside one frame. `TOUCH LOG` prints every press with its
   coordinates, which is how to check the panel's calibration against a button.
-  `touchdiag.h` says what each figure is for
+  `touchdiag.h` says what each figure is for. The `panel` line is the display:
+  `te` should read about 60 Hz and `unsynced` stay near 0, and `push` has to stay
+  under two refreshes (~33 ms) or frames can tear again -- see `panelsync.h`
 - `SPEC <dex>` `LVL <n>` `IV <a> <d> <s> <h>` `HATCH` `SHINY` `EGGS` (20 eggs) `GAL`
 - `MISS <n>` set the care mistakes (`desc=` on STATS); each one delays every
   evolution by a level, so `MISS 0` forgives a neglected start

@@ -15,6 +15,7 @@
 #define INPUT 0
 #define OUTPUT 1
 #define FALLING 2
+#define RISING 1
 #ifndef PI
 #define PI 3.1415926535897932384626433832795
 #endif
@@ -35,10 +36,9 @@ inline int digitalPinToInterrupt(int p) { return p; }
 // There is no interrupt controller here, so the handler is kept in a slot and
 // the SDL layer raises the pin by hand (emuFireInterrupt) on mouse activity.
 // Without this the sketch's INT gate in handleTouch() never opens and touch is
-// dead. One slot is enough: the touch INT is the only interrupt the firmware
-// attaches. Warn rather than overwrite silently, so a second one is not another
-// afternoon of wondering why the panel ignores you.
-inline void (*g_isr)() = nullptr;
+// dead. One slot per pin: the panel's TE line has a handler too, and a single
+// slot would let whichever attached last take the other's place.
+inline void (*g_isr[64])() = {};
 // One thread here, so the ISR lock has nothing to exclude.
 struct portMUX_TYPE {};
 #define portMUX_INITIALIZER_UNLOCKED {}
@@ -47,12 +47,10 @@ struct portMUX_TYPE {};
 #define portENTER_CRITICAL_ISR(m) ((void)(m))
 #define portEXIT_CRITICAL_ISR(m) ((void)(m))
 inline void attachInterrupt(int pin, void (*fn)(), int) {
-  if (g_isr && g_isr != fn)
-    fprintf(stderr, "emu: attachInterrupt(pin %d) displaced the previous handler\n", pin);
-  g_isr = fn;
+  g_isr[pin & 63] = fn;
 }
-inline void emuFireInterrupt() {
-  if (g_isr) g_isr();
+inline void emuFireInterrupt(int pin = 11) {   // TP_INT unless told otherwise
+  if (g_isr[pin & 63]) g_isr[pin & 63]();
 }
 
 extern uint32_t g_seed;

@@ -9,6 +9,9 @@
 #include "party.h"
 #include <cstdio>
 #include <cstring>
+#include <thread>
+#include <chrono>
+#include <atomic>
 uint32_t g_seed=7; FakeSerial Serial; FakeESP ESP; FakeWire Wire;
 volatile int g_touchX=0,g_touchY=0; volatile bool g_touchDown=false;
 // wasPressed lives in the sketch and millis() in clock.cpp; both are linked in
@@ -19,6 +22,8 @@ void setup(); void render();
 uint8_t uiCurrentScreen();
 extern const char *const SCREEN_NAME[];
 extern Arduino_Canvas *gfx;
+extern Arduino_DataBus *bus;
+#define TE_PIN 13
 extern Pet pet;
 extern bool cardOpen, galleryOpen, clockOpen, kbOpen, menuOpen, partyOpen, partyPick;
 extern bool trainOpen, movePickOpen, battleOpen, gymOpen, playerOpen;
@@ -104,6 +109,30 @@ int main(){
   clearAll(); bagOpen=true;         crumbIs("bag");
   clearAll(); startBattle(9,50);    crumbIs("battle");
   clearAll();
+
+  // A frame goes out on the panel's refresh pulse, or it tears. And a panel that
+  // stops pulsing must not stall every frame waiting for it.
+  bool on = false;
+  for (auto &w : bus->sent) if (w.first == 0x35) on = true;
+  if (!on) { printf("FAIL  the panel is never told to drive TE\n"); bad++; }
+  auto flushMs = [] { uint32_t t = millis(); gfx->flush(); return millis() - t; };
+  uint32_t dead = flushMs();
+  if (dead > 5) { printf("FAIL  with no pulse a flush still waited %u ms\n", dead); bad++; }
+  std::atomic<int> edges{0};
+  std::atomic<bool> stop{false};
+  std::thread te([&] { while (!stop) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(16));
+    edges++; emuFireInterrupt(TE_PIN); } });
+  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  int early = 0;
+  for (int i = 0; i < 20; i++) { int e = edges; gfx->flush(); if (edges == e) early++; }
+  stop = true; te.join();
+  if (early) { printf("FAIL  %d of 20 frames did not wait for the pulse\n", early); bad++; }
+  else printf("PASS  frames wait for the panel's refresh pulse\n");
+  std::this_thread::sleep_for(std::chrono::milliseconds(60));
+  dead = flushMs();
+  if (dead > 5) { printf("FAIL  after the pulse stopped a flush waited %u ms\n", dead); bad++; }
+  else printf("PASS  and do not wait for one that stopped\n");
 
   printf("%s\n", bad ? "FAILURES" : "every screen flushes");
   return bad?1:0;
