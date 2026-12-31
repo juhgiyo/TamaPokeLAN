@@ -6,13 +6,19 @@ cd "$(dirname "$0")/.."
 FQBN="esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB"
 
 echo "Compilando..."
-arduino-cli compile --fqbn "$FQBN" --export-binaries .
+# These binaries are published, and the compiler bakes the full path of some source
+# files into them -- which includes the builder's user name. --clean, because a
+# cached core was compiled without the mapping and would bring the paths back.
+MAP="-ffile-prefix-map=$HOME=~"
+arduino-cli compile --fqbn "$FQBN" --clean --export-binaries \
+  --build-property "compiler.c.extra_flags=$MAP" \
+  --build-property "compiler.cpp.extra_flags=$MAP" .
 
 B=build/esp32.esp32.esp32s3
 echo "Fusionando binarios..."
 # esptool is not on PATH; the Arduino core ships one and that is the version
 # that matches the build we just made.
-ESPTOOL="$(ls ~/Library/Arduino15/packages/esp32/tools/esptool_py/*/esptool 2>/dev/null | head -1)"
+ESPTOOL="$(ls ~/Library/Arduino15/packages/esp32/tools/esptool_py/*/esptool 2>/dev/null | sort -V | tail -1)"
 [ -z "$ESPTOOL" ] && ESPTOOL="$(command -v esptool.py || command -v esptool)"
 [ -z "$ESPTOOL" ] && { echo "no esptool found"; exit 1; }
 
