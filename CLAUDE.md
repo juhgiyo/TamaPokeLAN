@@ -684,6 +684,12 @@ this whole session ("RAISE THIS ONE" doing nothing after a wild catch) -- the
 checkpoint write failed, `switchTo()` failed with it via item 1's fix above,
 and nothing on screen said why until this.
 
+**What made it stale, found 2026-12-30:** not wear. `buildSquad()` copied the
+live pet (`Pet tmp = pet;`), and Arduino's `Preferences` closes its handle in its
+destructor, so the copy closed the LIVE pet's one at the start of every battle.
+`Pet::Store` is not copied now, and the emulator's `Preferences` models shared
+handles so `focus_test` fails if it ever is. The reopen-and-retry stays as a net.
+
 Extending the same per-key failure logging from item 2 to the ~50 legacy keys
 in `Pet::save()` (so every `put*()` call, not just the checkpoints, logs which
 key failed) surfaced two keys -- `nick` and `tnam` -- "failing" on literally

@@ -4,6 +4,7 @@
 #include <cstring>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -25,13 +26,30 @@ void nvsSave(const char *path);
 class Preferences {
 public:
   NvsStore &kv = nvs();
-  bool begin(const char *, bool = false) { return true; }
-  void end() {}
+  // Handles behave as on the board: a compiler-made copy shares its original's
+  // handle, and the destructor closes it for BOTH. Without that, copying a Pet
+  // cost the live one its save on hardware and nothing at all here.
+  // A Preferences nobody opened still works, which the board would refuse.
+  static std::set<int> &openHandles() { static auto *s = new std::set<int>; return *s; }
+  static int &staleWrites() { static int n = 0; return n; }
+  int handle = 0;
+  bool begin(const char *, bool = false) {
+    static int next = 0;
+    if (handle) return false;
+    openHandles().insert(handle = ++next);
+    return true;
+  }
+  void end() { openHandles().erase(handle); handle = 0; }
+  ~Preferences() { end(); }
+  bool canWrite() {
+    if (handle && !openHandles().count(handle)) { staleWrites()++; return false; }
+    return nvsCanWrite();
+  }
   void clear() { kv.clear(); }
   bool isKey(const char *k) { return kv.count(k) != 0; }
 
   template <typename T> size_t putT(const char *k, T v) {
-    if (!nvsCanWrite()) return 0;
+    if (!canWrite()) return 0;
     std::vector<uint8_t> b(sizeof(T));
     memcpy(b.data(), &v, sizeof(T));
     kv[k] = b;
@@ -55,7 +73,7 @@ public:
   size_t putUShort(const char *k, uint16_t v) { return putT(k, v); }
   uint16_t getUShort(const char *k, uint16_t d = 0) { return getT(k, d); }
   size_t putBytes(const char *k, const void *p, size_t n) {
-    if (!nvsCanWrite()) return 0;
+    if (!canWrite()) return 0;
     const uint8_t *b = (const uint8_t *)p;
     kv[k] = std::vector<uint8_t>(b, b + n);
     return n;
@@ -85,7 +103,7 @@ public:
     return it->second.size();
   }
   size_t putString(const char *k, const char *v) {
-    if (!nvsCanWrite()) return 0;
+    if (!canWrite()) return 0;
     kv[k] = std::vector<uint8_t>(v, v + strlen(v) + 1);
     return strlen(v) + 1;
   }

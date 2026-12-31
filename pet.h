@@ -571,7 +571,7 @@ public:
   //
   // Three consecutive failures rather than one: a single short write can be a
   // transient, three in a row is not coming back on its own.
-  bool saveHealthy() const { return opened && saveFailures < 3; }
+  bool saveHealthy() const { return prefs.opened && saveFailures < 3; }
   void flushSave();
   // Writes NOW, whatever pendingSave says. flushSave() is `if (pendingSave)
   // save()`, so a console command that changed something the game had not
@@ -581,10 +581,20 @@ public:
   void saveNow();
 
 private:
-  Preferences prefs;
+  // NOT copied with the creature. Preferences has no copy constructor of its own
+  // and closes its handle when destroyed, so a scratch `Pet tmp = pet` took the
+  // LIVE pet's save handle down with it -- every battle did that, and the next
+  // save failed. A copy starts closed, and so can never write either.
+  struct Store : Preferences {
+    bool opened = false;
+    Store() {}
+    Store(const Store &) : Preferences() {}
+    Store &operator=(const Store &) { return *this; }
+  };
+  Store prefs;
   // Scratch pets used for opponents share the player's NVS namespace. Only a
   // Pet explicitly opened with begin() owns that persistent state.
-  bool opened = false;
+  // (Store::opened, above.)
   // Consecutive failed checkpoint writes. Reset by the first success, so it
   // measures "is saving broken NOW" rather than counting a lifetime.
   uint8_t saveFailures = 0;

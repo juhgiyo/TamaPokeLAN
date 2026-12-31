@@ -505,8 +505,8 @@ void Pet::begin() {
   // and saving silently does nothing for as long as they keep playing. It is
   // still a fresh egg now, because there is nothing to load, but saveHealthy()
   // is false and the panel says so.
-  opened = prefs.begin("tamapoke", false);
-  if (!opened)
+  prefs.opened = prefs.begin("tamapoke", false);
+  if (!prefs.opened)
     Serial.println("save: NVS namespace would not open -- NOTHING WILL BE SAVED");
   saveGeneration = 0;
   playerGeneration = 0;
@@ -2016,7 +2016,7 @@ bool Pet::loadCoreSnapshot() {
 }
 
 bool Pet::save() {
-  if (!opened) return false;
+  if (!prefs.opened) return false;
   lastSaveAttempt = millis();   // retryDue() measures from this, on every attempt
   // Both checkpoints go first, and a failure in either one returns BEFORE the
   // legacy keys are touched. That ordering is the point: the legacy keys are

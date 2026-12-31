@@ -21,6 +21,9 @@ void setup(); void render();
 extern Pet pet;
 extern Party party;
 void focusSwap(uint8_t slot);
+void startTrainerBattle(uint8_t idx, bool hard);
+extern uint16_t squadMask;
+extern bool battleOpen;
 
 static int bad=0;
 static void ck(bool ok,const char*w){printf("%s  %s\n",ok?"PASS":"FAIL",w); if(!ok)bad++;}
@@ -170,6 +173,23 @@ int main(){
   pet.saveNow();
   Pet reloaded2; reloaded2.begin();
   ck(reloaded2.speciesId==outgoingDex, "and it stays that way through a reload");
+
+  // ---- a battle copies the live creature to cap its level. The copy used to
+  // take the save handle with it when it went, so the first save after every
+  // fight failed.
+  pet.saveNow();
+  Preferences::staleWrites() = 0;
+  squadMask = 1;                    // just the live one
+  startTrainerBattle(0, false);
+  ck(battleOpen, "a gym battle starts with the live creature");
+  pet.bond = 77;
+  pet.saveNow();
+  ck(Preferences::staleWrites()==0, "and the save after it goes through first time");
+  { Pet copy = pet; copy.bond = 1; copy.saveNow(); }
+  pet.saveNow();
+  ck(Preferences::staleWrites()==0, "a copy cannot close the live pet's save");
+  Pet reloaded3; reloaded3.begin();
+  ck(reloaded3.bond==77, "nor write over it");
 
   printf(bad?"FAILED %d\n":"OK\n", bad);
   return bad?1:0;
