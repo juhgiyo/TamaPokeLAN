@@ -116,10 +116,22 @@ void pwrSetup() {
 // enabled and is not any more -- an unacknowledged long-press or low-battery bit
 // would stay latched forever and every later read would see it again.
 static bool sawShort = false, sawLong = false, sawLowBat = false;
+static uint32_t badReads = 0;
+
+// A failed I2C read comes back from the library as -1, which it stores in a
+// uint8_t: 0xFF, every interrupt at once, PWR's short press included. That
+// switched the screen off with nobody near the button. No real status register
+// has all eight bits set (one holds opposites, such as USB in and USB out).
+static bool readFailed(uint32_t st) {
+  return (st & 0xFF) == 0xFF || ((st >> 8) & 0xFF) == 0xFF || ((st >> 16) & 0xFF) == 0xFF;
+}
 
 void pwrPoll() {
   if (!pmuOk) return;
-  pmu.getIrqStatus();
+  if (readFailed((uint32_t)pmu.getIrqStatus())) {
+    badReads++;
+    return;   // NOT cleared: a real press stays latched for the next poll
+  }
   if (pmu.isPekeyShortPressIrq()) sawShort = true;
   if (pmu.isPekeyLongPressIrq()) sawLong = true;
   if (pmu.isDropWarningLevel1Irq() || pmu.isDropWarningLevel2Irq()) sawLowBat = true;
@@ -128,4 +140,5 @@ void pwrPoll() {
 
 bool pwrShortPressed() { bool hit = sawShort; sawShort = false; return hit; }
 bool pwrLongPressed() { bool hit = sawLong; sawLong = false; return hit; }
+uint32_t pwrBadReads() { return badReads; }
 bool batLowWarning() { bool hit = sawLowBat; sawLowBat = false; return hit; }

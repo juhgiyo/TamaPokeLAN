@@ -22,6 +22,7 @@ void pwrSetup();
 // one poller.
 void pwrPoll();
 bool pwrShortPressed();  // screen on/off
+uint32_t pwrBadReads();  // failed status reads since boot; each one used to count as a press
 // The hold is on its way to the AXP2101's own power-off. This is the only
 // warning the firmware gets that the rails are about to drop, so it is the one
 // chance to flush a pending save.

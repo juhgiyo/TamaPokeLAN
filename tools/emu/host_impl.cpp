@@ -148,6 +148,7 @@ bool usbPresent() { return true; }
 void pwrSetup() {}
 void pwrPoll() {}
 bool pwrShortPressed() { return false; }
+uint32_t pwrBadReads() { return 0; }
 // There is no PMU here, so neither of these can ever fire. What the firmware
 // does when they do is a hardware path -- see the flush in loop() -- and faking
 // it from a stub would only prove the stub. powerloss_test drives the same

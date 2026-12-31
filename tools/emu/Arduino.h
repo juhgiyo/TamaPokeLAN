@@ -151,7 +151,11 @@ struct FakeWire {
   void setTimeOut(int) {}
   void setTimeout(int ms) { streamTimeout = ms; }
   void beginTransmission(uint8_t a) { probeAddr = a; }
-  uint8_t endTransmission() {
+  size_t write(uint8_t) { return 1; }                 // the codec's setup, for audio_test
+  int requestFrom(int, int) { return 0; }
+  int available() { return 0; }
+  int read() { return 0; }
+  uint8_t endTransmission(bool = true) {
     probes++;
     if (nackNext > 0) { nackNext--; return 2; }   // 2 = address NACK
     asleep = false;

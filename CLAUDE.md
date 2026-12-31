@@ -476,6 +476,10 @@ On hardware, verify over the serial console (115200):
   `touchdiag.h` says what each figure is for. The `panel` line is the display:
   `te` should read about 60 Hz and `unsynced` stay near 0, and `push` has to stay
   under two refreshes (~33 ms) or frames can tear again -- see `panelsync.h`
+- `TOUCH` also prints `pwr badreads` and `screenoffs`, both since boot: failed
+  PMU status reads (each used to count as a PWR press and blank the screen) and
+  how often PWR has switched the screen off. Open the port with DTR and RTS both
+  left ASSERTED: dropping DTR first is the chip's reset signal and wipes them
 - `SPEC <dex>` `LVL <n>` `IV <a> <d> <s> <h>` `HATCH` `SHINY` `EGGS` (20 eggs) `GAL`
 - `MISS <n>` set the care mistakes (`desc=` on STATS); each one delays every
   evolution by a level, so `MISS 0` forgives a neglected start
@@ -653,9 +657,14 @@ screen. Leaving the radio fully initialised and never torn down, with
 `lan.state` stuck at `LINK_LOST` instead of `LINK_OFF`, while dropping straight
 onto a LAN screen that expects neither, is exactly the shape of a blocking
 driver call that never returns. Both missing call sites now call `lanLeave()`,
-matching `btlRun()`. **Not yet re-confirmed on hardware** -- the fix is
-flashed, but nobody has reproduced the original guest-quits-mid-battle-then-
-dismiss sequence against it yet. Do that first before trusting this closed.
+matching `btlRun()`.
+
+**That was not the watchdog, though; the audio task was** (found 2026-12-31).
+`audioMusic(MUS_NONE)` in the middle of a note left `audioTask()` spinning with a
+zero queue wait, which starved core 0's idle task until the watchdog fired 5 s
+later, on whatever screen the player had reached. Any sound effect in those 5 s
+hid it. `audio_test` runs the real `audio.cpp` and hangs 98 times out of 98 with
+the fix removed; LAN exits were then confirmed good on two boards.
 
 **Tooling that came out of chasing these:** `tools/debugger/` (`debugger_gui.py`
 + `tpsave.py`) -- a tkinter serial console built specifically because the
