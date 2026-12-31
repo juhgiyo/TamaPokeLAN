@@ -190,13 +190,18 @@ static void audioTask(void *) {
 
   for (;;) {
     uint8_t m = gMusic;
-    bool wantAudio = (m != MUS_NONE) || gSyn.busy();
-    if (!gOn || !gReady) { gSyn.allOff(); m = MUS_NONE; wantAudio = false; }
+    if (!gOn || !gReady) m = MUS_NONE;
+    // Only the music branch below plays a note out, so one cut off by
+    // audioMusic(MUS_NONE) has to be dropped here. It used to count as "still
+    // busy", which made the wait below zero for good: the task spun, core 0's
+    // idle task starved, and the watchdog restarted the board 5 s after leaving
+    // a battle.
+    if (m == MUS_NONE) gSyn.allOff();
 
     // An effect always wins the melody voice. With three voices a cue that
     // mixed politely underneath would just be mud; cutting through is both
     // simpler and the right priority.
-    if (xQueueReceive(gQ, &id, wantAudio ? 0 : pdMS_TO_TICKS(40)) == pdTRUE) {
+    if (xQueueReceive(gQ, &id, m != MUS_NONE ? 0 : pdMS_TO_TICKS(40)) == pdTRUE) {
       if (gOn && gReady && id < SFX_COUNT) {
         if (!ampOn) { digitalWrite(PA, HIGH); delay(6); ampOn = true; }
         const SfxDef &d = SFX[id];
@@ -216,7 +221,7 @@ static void audioTask(void *) {
     }
 
     if (m == MUS_NONE) {
-      if (ampOn && !gSyn.busy()) { digitalWrite(PA, LOW); ampOn = false; }
+      if (ampOn) { digitalWrite(PA, LOW); ampOn = false; }
       playing = MUS_NONE; mi1 = mi2 = 0; at1 = at2 = clock = 0;
       continue;
     }
