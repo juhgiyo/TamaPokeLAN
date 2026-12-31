@@ -13,16 +13,23 @@
 
 extern const uint8_t GLCD_FONT[];   // classic 5x7, from the real library
 
-class Arduino_DataBus {};
+class Arduino_DataBus {
+public:
+  std::vector<std::pair<uint8_t, uint8_t>> sent;   // register writes, for the tests
+  void beginWrite() {}
+  void endWrite() {}
+  void writeC8D8(uint8_t c, uint8_t d) { sent.push_back({c, d}); }
+};
 class Arduino_ESP32QSPI : public Arduino_DataBus {
 public:
-  Arduino_ESP32QSPI(int, int, int, int, int, int) {}
+  Arduino_ESP32QSPI(int, int, int, int, int, int, bool = false) {}
 };
 class Arduino_CO5300 {
 public:
   Arduino_CO5300(Arduino_DataBus *, int, int, int, int, int, int, int, int) {}
-  void setBrightness(uint8_t b) { brightness = b; }
+  void setBrightness(uint8_t b) { brightness = b; if (b < dimmest) dimmest = b; }
   uint8_t brightness = 255;
+  uint8_t dimmest = 255;     // since a test last reset it: catches a one-frame dip
 };
 
 class Arduino_Canvas {
@@ -44,7 +51,7 @@ public:
       : _w(w), _h(h), _panel(p), fb(w * h, 0) {}
 
   bool begin(uint32_t = 0) { return true; }
-  void flush() { frameReady = true; }
+  virtual void flush(bool = false) { frameReady = true; }
   const uint16_t *buffer() const { return fb.data(); }
 
   inline void px(int x, int y, uint16_t c) {

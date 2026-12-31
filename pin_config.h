@@ -13,6 +13,8 @@
 #define LCD_SCLK 38
 #define LCD_CS 12
 #define LCD_RESET 39
+// The vendor pin_config.h omits this one; it is on their schematic as LCD_TE.
+#define LCD_TE 13
 #define LCD_WIDTH 466
 #define LCD_HEIGHT 466
 

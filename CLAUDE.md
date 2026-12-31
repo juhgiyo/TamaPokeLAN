@@ -473,7 +473,9 @@ On hardware, verify over the serial console (115200):
   stall is back, `ghosts` counts interrupts with no finger left to read -- taps
   that began and ended inside one frame. `TOUCH LOG` prints every press with its
   coordinates, which is how to check the panel's calibration against a button.
-  `touchdiag.h` says what each figure is for
+  `touchdiag.h` says what each figure is for. The `panel` line is the display:
+  `te` should read about 60 Hz and `unsynced` stay near 0, and `push` has to stay
+  under two refreshes (~33 ms) or frames can tear again -- see `panelsync.h`
 - `SPEC <dex>` `LVL <n>` `IV <a> <d> <s> <h>` `HATCH` `SHINY` `EGGS` (20 eggs) `GAL`
 - `MISS <n>` set the care mistakes (`desc=` on STATS); each one delays every
   evolution by a level, so `MISS 0` forgives a neglected start
@@ -683,6 +685,12 @@ silently blocking `focusSwap()`'s party swap in the bug report that started
 this whole session ("RAISE THIS ONE" doing nothing after a wild catch) -- the
 checkpoint write failed, `switchTo()` failed with it via item 1's fix above,
 and nothing on screen said why until this.
+
+**What made it stale, found 2026-12-30:** not wear. `buildSquad()` copied the
+live pet (`Pet tmp = pet;`), and Arduino's `Preferences` closes its handle in its
+destructor, so the copy closed the LIVE pet's one at the start of every battle.
+`Pet::Store` is not copied now, and the emulator's `Preferences` models shared
+handles so `focus_test` fails if it ever is. The reopen-and-retry stays as a net.
 
 Extending the same per-key failure logging from item 2 to the ~50 legacy keys
 in `Pet::save()` (so every `put*()` call, not just the checkpoints, logs which

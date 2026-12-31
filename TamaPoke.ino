@@ -39,17 +39,19 @@
 #include "nvsinfo.h"
 #include "i18n.h"
 #include "audio.h"
+#include "panelsync.h"
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
 #define FW_VERSION "1.01"
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
-  LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3);
+  LCD_CS, LCD_SCLK, LCD_SDIO0, LCD_SDIO1, LCD_SDIO2, LCD_SDIO3,
+  true /*shared: panelsync.h sends the pixels itself*/);
 Arduino_CO5300 *panel = new Arduino_CO5300(
   bus, LCD_RESET, 0 /*rotation*/, LCD_WIDTH, LCD_HEIGHT, 6, 0, 0, 0);
 // Framebuffer completo en PSRAM: dibujamos todo y hacemos flush() (sin parpadeo)
-Arduino_Canvas *gfx = new Arduino_Canvas(LCD_WIDTH, LCD_HEIGHT, panel);
+Arduino_Canvas *gfx = new SyncedCanvas(LCD_WIDTH, LCD_HEIGHT, panel);
 
 TouchDrvCST92xx touch;
 #define TOUCH_ADDR 0x5A   // CST9217
@@ -992,6 +994,7 @@ void setup() {
   // QSPI a 80MHz (por defecto 40): el flush del framebuffer es el cuello de
   // botella del fps (~56ms a 40MHz). Si el panel mostrara basura, bajar a 40M.
   if (!gfx->begin(80000000)) Serial.println("gfx->begin() failed");
+  panelSyncBegin(bus, 80000000);
   panel->setBrightness(180);
 
   touch.setPins(TP_RESET, TP_INT);
@@ -1141,7 +1144,10 @@ void loop() {
     if (batLowWarning()) flushBeforePowerLoss("battery low");
   }
 
-  updateBrightness(now);
+  // The clock again, not `now`: handleTouch() has stamped lastInteract since that
+  // was read, and an idle time below zero wraps to 49 days. That dimmed the panel
+  // to almost nothing for one frame on every press and every release.
+  updateBrightness(millis());
 
   // vuelca el autoguardado periodico SOLO con la pantalla atenuada/apagada o
   // durmiendo: la escritura a NVS congela ~1s ambos cores (caché de flash off),
@@ -1538,6 +1544,9 @@ void handleSerial() {
     // Prints and RESETS, so two of them bracket whatever was done in between.
     touchReport();
     touchDiag = TouchDiag();
+    panelDiag = PanelDiag();
+    panelDiag.te0 = gTeCount;
+    panelDiag.since = millis();
     Serial.println("DONE");
   } else if (line == "TOUCH LOG") {
     touchLog = !touchLog;
@@ -1590,6 +1599,14 @@ void touchReport() {
                 (unsigned long)d.frameMax);
   Serial.printf("presses=%lu ghosts=%lu\n", (unsigned long)d.presses,
                 (unsigned long)d.ghosts);
+  // push must stay under two refreshes or a frame can still tear
+  const PanelDiag &p = panelDiag;
+  uint32_t ms = millis() - p.since;
+  Serial.printf("panel frames=%lu push avg=%lums max=%lums unsynced=%lu te=%luHz\n",
+                (unsigned long)p.frames,
+                (unsigned long)(p.frames ? p.pushSum / p.frames : 0),
+                (unsigned long)p.pushMax, (unsigned long)p.missed,
+                (unsigned long)(ms ? (gTeCount - p.te0) * 1000UL / ms : 0));
 }
 
 // Follows a gesture that began on the rim and pages once it is clearly a scroll.

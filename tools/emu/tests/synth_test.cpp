@@ -10,6 +10,7 @@
 // beeper: the duty cycles are the right widths, envelopes actually decay, and
 // two voices really do sound at once.
 #include "gbsynth.h"
+#include "music.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -119,6 +120,35 @@ int main(){
     bool quiet = true;
     for (int16_t v : buf) if (v) quiet = false;
     ck(quiet, "master volume 0 is silence");
+  }
+
+  // --- the volume setting is heard on the BATTLE MUSIC, at every step. A linear
+  // scale passed "0 is silence" while 4 and 10 sounded much the same.
+  {
+    double db[11] = {0};
+    int peak = 0;
+    for (int v = 1; v <= 10; v++) {
+      GbSynth s;
+      const MusicTrack &t = MUSIC_TBL[0];
+      uint32_t at1 = 0, at2 = 0, i1 = 0, i2 = 0;
+      double sum = 0; size_t n = 0;
+      int16_t b[16];                             // 1 ms, the table's unit
+      for (uint32_t ms = 0; ms < 20000; ms++) {
+        if (ms >= at1) { const MusicNote &m = t.ch1[i1++ % t.n1]; at1 += m.ms;
+          if (m.freq) s.note(0, m.freq, m.duty, m.vol, m.envDir, m.envPeriod, m.ms); else s.silence(0); }
+        if (ms >= at2) { const MusicNote &m = t.ch2[i2++ % t.n2]; at2 += m.ms;
+          if (m.freq) s.note(1, m.freq, m.duty, m.vol, m.envDir, m.envPeriod, m.ms); else s.silence(1); }
+        s.render(b, 16, (uint8_t)v);
+        for (int16_t x : b) { sum += (double)x * x; n++; if (abs(x) > peak) peak = abs(x); }
+      }
+      db[v] = 10 * log10(sum / n);
+    }
+    double least = 99;
+    for (int v = 2; v <= 10; v++) if (db[v] - db[v - 1] < least) least = db[v] - db[v - 1];
+    printf("     battle music: %.1f dB from 1 to 10, smallest step %.1f dB, peak %d\n",
+           db[10] - db[1], least, peak);
+    ck(least > 2.0, "every volume step is an audible change in the battle music");
+    ck(peak < 32767, "and full volume does not clip it");
   }
 
   // --- a finished note stops

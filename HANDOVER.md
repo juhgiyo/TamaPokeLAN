@@ -181,6 +181,10 @@ what was silently blocking `focusSwap()`'s party swap ("RAISE THIS ONE" doing
 nothing after a wild catch): the checkpoint write failed, `switchTo()` failed
 with it, and nothing on screen said why.
 
+**The cause, found 2026-12-30:** the handle did not wear out. Every battle copied
+the live pet, and the copy's destructor closed the handle they shared. See
+`Pet::Store` in `pet.h`.
+
 **Two false alarms found chasing it, both in the newly-added per-key save
 logging itself, not in the save path:**
 
