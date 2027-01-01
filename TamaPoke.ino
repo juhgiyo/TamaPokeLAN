@@ -1542,6 +1542,12 @@ void handleSerial() {
                   pet.savePending() ? 1 : 0);
     nvsReport("health");
     Serial.println("DONE");
+  } else if (line == "BAT") {
+    batPrintCharger();
+  } else if (line.startsWith("BAT ")) {
+    // BAT 200 | BAT 500: charge current in mA. 500 only for a battery that allows it.
+    Serial.println(batSetCharge(line.substring(4).toInt()) ? "charge saved" : "charge NOT set (BAT 200 or BAT 500)");
+    batPrintCharger();
   } else if (line == "TOUCH") {
     // Prints and RESETS, so two of them bracket whatever was done in between.
     touchReport();

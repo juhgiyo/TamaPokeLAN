@@ -57,6 +57,18 @@ int main() {
   pwrPoll();
   check(batLowWarning() && !pwrShortPressed(), "a low battery is only a low battery");
 
+  // the charge current: nobody gets more than the chip's own setting unasked
+  check(pmu.chgWrites == 0, "a board nobody set is left alone at boot");
+  check(!batSetCharge(1000) && !batSetCharge(0) && !batSetCharge(65536 + 500) && pmu.chgWrites == 0,
+        "anything but 200 or 500 is refused");
+  check(batSetCharge(500) && pmu.chg == XPOWERS_AXP2101_CHG_CUR_500MA, "500 is applied at once");
+  pmu.chg = XPOWERS_AXP2101_CHG_CUR_200MA;   // the chip lost power
+  batBegin();
+  check(pmu.chg == XPOWERS_AXP2101_CHG_CUR_500MA, "  ...and again at the next boot");
+  check(batSetCharge(200) && pmu.chg == XPOWERS_AXP2101_CHG_CUR_200MA, "200 puts it back");
+  batBegin();
+  check(pmu.chg == XPOWERS_AXP2101_CHG_CUR_200MA, "  ...and it stays back");
+
   printf(bad ? "power_test: %d FAILED\n" : "power_test: ok\n", bad);
   return bad ? 1 : 0;
 }

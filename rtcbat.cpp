@@ -4,6 +4,7 @@
 #include <time.h>
 #include <SensorPCF85063.hpp>
 #include <XPowersLib.h>
+#include <Preferences.h>
 
 static SensorPCF85063 rtc;
 static XPowersPMU pmu;
@@ -40,9 +41,39 @@ void rtcSetEpoch(uint32_t e) {
                                tmv.tm_hour, tmv.tm_min, tmv.tm_sec));
 }
 
+// The charge current belongs to the BATTERY in this board, so it has its own NVS
+// namespace: a WIPE must not reset it, and EXPORT must not carry it to a board
+// with a smaller cell. That is also why it is not in SAVE_FIELDS.
+static const char *const HW_NS = "hw";
+static const char *const HW_CHARGE = "chgma";
+
+static bool applyCharge(uint16_t ma) {
+  uint8_t opt = ma == 500 ? XPOWERS_AXP2101_CHG_CUR_500MA : XPOWERS_AXP2101_CHG_CUR_200MA;
+  return pmu.setChargerConstantCurr(opt) && pmu.getChargerConstantCurr() == opt;
+}
+
+// Two choices, not any number: 200 mA takes about nine hours to fill 2000 mAh,
+// but nothing here senses the battery's temperature or knows its size, so there
+// is no room for a typing mistake.
+bool batSetCharge(long ma) {
+  if (!pmuOk || (ma != 200 && ma != 500)) return false;
+  Preferences hw;
+  if (!hw.begin(HW_NS, false)) return false;
+  bool saved = hw.putUShort(HW_CHARGE, ma) != 0;
+  hw.end();
+  return saved && applyCharge(ma);
+}
+
 bool batBegin() {
   pmuOk = pmu.begin(Wire, AXP2101_SLAVE_ADDRESS, IIC_SDA, IIC_SCL);
   if (!pmuOk) Serial.println("AXP2101 not detected");
+  // Only a board somebody has set with BAT 500 is touched; the rest keep the
+  // chip's own 200 mA.
+  Preferences hw;
+  if (pmuOk && hw.begin(HW_NS, true)) {
+    if (hw.getUShort(HW_CHARGE, 0) == 500 && !applyCharge(500)) Serial.println("charge current not set");
+    hw.end();
+  }
   return pmuOk;
 }
 
@@ -141,4 +172,40 @@ void pwrPoll() {
 bool pwrShortPressed() { bool hit = sawShort; sawShort = false; return hit; }
 bool pwrLongPressed() { bool hit = sawLong; sawLong = false; return hit; }
 uint32_t pwrBadReads() { return badReads; }
+
+// Registers are read raw rather than through the library, whose getters cannot
+// tell a failed read from a real setting of 0. This only reads.
+static int pmuReg(uint8_t reg) {
+  Wire.beginTransmission(AXP2101_SLAVE_ADDRESS);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) != 0) return -1;
+  if (Wire.requestFrom(AXP2101_SLAVE_ADDRESS, 1) != 1) return -1;
+  return Wire.read();
+}
+
+void batPrintCharger() {
+  if (!pmuOk) { Serial.println("bat: no PMU"); return; }
+  static const uint8_t REGS[] = {0x00, 0x01, 0x15, 0x16, 0x18, 0x30, 0x34, 0x35, 0x38,
+                                 0x39, 0x50, 0x61, 0x62, 0x63, 0x64, 0x65, 0xA4};
+  int v[sizeof(REGS)];
+  bool ok = true;
+  Serial.print("pmu");
+  for (size_t i = 0; i < sizeof(REGS); i++) {
+    v[i] = pmuReg(REGS[i]);
+    if (v[i] < 0) { ok = false; Serial.printf(" %02X=--", REGS[i]); }
+    else Serial.printf(" %02X=%02X", REGS[i], v[i]);
+  }
+  Serial.println();
+  if (!ok) { Serial.println("bat: read failed, try again"); return; }
+  static const char *const PHASE[8] = {"trickle", "precharge", "constant-current",
+                                       "constant-voltage", "done", "not-charging", "?", "?"};
+  static const int USB_MA[8] = {100, 500, 900, 1000, 1500, 2000, -1, -1};
+  int n = v[12] & 0x1F;   // 25 mA steps up to 200, then 100 mA steps
+  Serial.printf("bat pct=%d charging=%d phase=%s set=%dmA usblimit=%dmA\n", v[16],
+                (v[1] >> 5) == 1, PHASE[v[1] & 7], n <= 8 ? n * 25 : 200 + (n - 8) * 100,
+                USB_MA[v[3] & 7]);
+  Serial.printf("bat inputlimited=%d hotlimited=%d vbat=%dmV vbus=%dmV\n", v[0] & 1,
+                (v[0] >> 1) & 1, (v[6] & 0x1F) << 8 | v[7], (v[8] & 0x3F) << 8 | v[9]);
+}
+
 bool batLowWarning() { bool hit = sawLowBat; sawLowBat = false; return hit; }
