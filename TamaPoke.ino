@@ -2552,7 +2552,9 @@ void onTap(int16_t x, int16_t y) {
       else if (b2) pet.declineEvolve();
     } else if (choiceKind == 3) {          // retirada a peticion
       if (b1) pet.startRetire();
-      // b2 is simply "no": nothing to decline, the row is always there
+      // The same question and the same button as the farewell offer, so the same
+      // answer: a pending offer is declined too, not left on the panel.
+      else if (b2) pet.declineFarewell();
     } else if (choiceKind == 2) {          // despedida
       if (b1) pet.startFarewell();
       else if (b2) pet.declineFarewell();

@@ -107,7 +107,9 @@ FRIENDLY_NAMES = {
     "shiny": "Shiny", "fullness": "Fullness (food)", "energy": "Energy",
     "hygiene": "Hygiene", "poops": "Poops (uncleaned)", "weight": "Weight",
     "berryKnown": "Berry known", "careMistakes": "Care mistakes",
-    "evoDeclinedLv": "Evolution declined at level", "lastLearnLevel": "Last move-learn level",
+    "evoDeclinedLv": "Evolution declined at level",
+    "farWait10": "Farewell offer returns in (x10 min)", "evoWait10": "Evolution offer returns in (x10 min)",
+    "lastLearnLevel": "Last move-learn level",
     "stateVersion": "Care-state version (0 = predates care tracking)",
     # the player -- outlives every creature (save.cpp's SAVE_FIELDS)
     "tnam": "Trainer name", "avtr": "Avatar index", "badg": "Kanto badges (easy, bitmask)",
@@ -303,7 +305,7 @@ PARTY_MON_FIELDS = [
     ("poops", "B"), ("weight", "B"), ("bond", "B"),
     ("berryKnown", "B"), ("careMistakes", "B"),
     ("evoDeclinedLv", "B"), ("lastLearnLevel", "B"),
-    ("_pad", "2x"),
+    ("farWait10", "B"), ("evoWait10", "B"),   # padding before stateVersion 2
     ("ageMinutes", "I"),
 ]
 PARTY_MON_FMT = "<" + "".join(f for _, f in PARTY_MON_FIELDS)

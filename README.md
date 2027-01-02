@@ -253,7 +253,8 @@ While **awake**, per minute:
   trade-style like SCYTHER → SCIZOR) **and every stat ≥ 40** at that moment.
 - **Never automatic** — a button appears and **you tap to witness it** (with a
   flicker between the old and new form). Each **slip-up delays it by 1 level**.
-- You can **decline** ("keep form"); it re-offers at the next level.
+- You can **decline** ("keep form"); it re-offers at the next level, or a day
+  later at level 100.
 - *Eevee* branches toward whichever of its **eight** evolutions you're still
   missing — Vaporeon, Jolteon, Flareon, Espeon, Umbreon, Leafeon, Glaceon and
   Sylveon. None of the eight hatches from an egg any more: the only way to a
@@ -408,7 +409,8 @@ auto-fires:
 
 - 💛 **Farewell** — offered once it's a **final form** that has lived **3 days**.
   Triggering it **blesses your next egg**; you can postpone it ("stay together",
-  re-offered a day later).
+  re-offered a day later — also from the menu's RETIRE). The answer is kept with
+  that creature through restarts and swaps.
 - 💔 **Run-away** — if you let **all four stats sit at 0 for a full hour**. A
   single act of care cancels it. It **curses the next egg** (forces Common).
   **Does not ask for confirmation, deliberately** — a creature you had to
