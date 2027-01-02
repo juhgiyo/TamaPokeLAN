@@ -302,7 +302,10 @@ that could only ever draw as a dex number would be a permanent defect.
 | ⚪ Common | the rest |
 
 - **Tag**: a wild Rare or Legendary carries a blue RARE or gold LEGENDARY tag
-  under its HP plate for the whole fight.
+  under its HP plate for the whole fight. The same tag is on its page in the
+  party and the box, and on your pet's card. An evolved creature keeps the tag of
+  the one it grew from, so a Dragonite reads RARE. The tag changes no odds: a wild
+  Dragonite still comes from the Evolved tier above and is caught at its rate.
 - **Level**: within 5 either side of yours on normal; the whole 1–100 ladder on hard.
 - **Shiny**: exactly **1/4096** per encounter, flooring every IV at 20 without
   capping one that already rolled higher.

@@ -1885,6 +1885,49 @@ void onSwipeV(int dir) {
   }
 }
 
+// The word for a tier worth pointing out, or nullptr for the ordinary ones.
+const char *tierLabel(uint8_t tier) {
+  switch (tier) {
+    case R_LEGENDARIO: return T(S_TIER_LEGEND);
+    case R_RARO:       return T(S_TIER_RARE);
+    default:           return nullptr;
+  }
+}
+
+// The tier of the creature a species grew from. The table files every evolution
+// under R_EVO, so a DRAGONITE you raised would lose the tag its DRATINI had.
+// The hop limit is only there so that bad data could never hang the screen.
+uint8_t lineRarity(int16_t dex) {
+  for (int hop = 0; hop < 4 && DEX_TBL[dex].rarity == R_EVO; hop++) {
+    int16_t from = 0;
+    for (int e = 0; e < EEVEE_EVO_COUNT; e++)
+      if (EEVEE_EVOS[e] == dex) from = 133;   // the one branch evolvesTo cannot hold
+    for (int16_t d = 1; d <= DEX_COUNT && !from; d++)
+      if (DEX_TBL[d].evolvesTo == dex) from = d;
+    if (!from) break;
+    dex = from;
+  }
+  return DEX_TBL[dex].rarity;
+}
+
+int tierTagW(uint8_t tier) {
+  const char *tag = tierLabel(tier);
+  return tag ? (int)strlen(tag) * 12 + 14 : 0;
+}
+
+// The one drawing of the tag: wild foes, the detail sheet and the pet's card.
+void drawTierTag(int x, int y, uint8_t tier) {
+  const char *tag = tierLabel(tier);
+  if (!tag) return;
+  gfx->fillRoundRect(x, y, tierTagW(tier), 24, 8,
+                     tier == R_LEGENDARIO ? UI_BAR_WARN : 0x4C98);
+  gfx->drawRoundRect(x, y, tierTagW(tier), 24, 8, UI_INK);
+  gfx->setTextColor(UI_INK);
+  gfx->setTextSize(2);
+  gfx->setCursor(x + 7, y + 5);
+  gfx->print(tag);
+}
+
 // party screen: pick a slot (when a newcomer is waiting) or just leave
 // A banked creature's sheet: its moves above all, since typing alone does not
 // tell you whether that Lapras still has ICE BEAM -- and in hard mode that is
@@ -1903,6 +1946,8 @@ void renderMonSheet(const PartyMon &m, bool fromBox) {
   gfx->setTextSize(2);
   gfx->setCursor(CX - (int)strlen(head) * 6, 40);
   gfx->print(head);
+  uint8_t tier = lineRarity(m.dex);
+  drawTierTag(CX - tierTagW(tier) / 2, 13, tier);
   char ty[24];
   if (d.type2 == T_NONE) snprintf(ty, sizeof(ty), "%s", typeName(d.type1));
   else snprintf(ty, sizeof(ty), "%s/%s", typeName(d.type1), typeName(d.type2));
@@ -3980,12 +4025,19 @@ void renderCardProfile() {
   gfx->setTextSize(hts);
   gfx->setCursor(CX - hlen * (hts == 3 ? 9 : 6), hts == 3 ? 34 : 40);
   gfx->print(head);
-  if (pet.nick[0]) {  // especie real bajo el apodo
+  // The real species under a nickname, and the tier tag: one centred row, since
+  // the portrait starts right below it.
+  uint8_t tier = lineRarity(pet.speciesId);
+  int tagW = tierTagW(tier);
+  int spW = pet.nick[0] ? ((int)strlen(d.name) + 2) * 12 : 0;
+  int rowX = CX - (spW + tagW + (spW && tagW ? 8 : 0)) / 2;
+  if (spW) {
     gfx->setTextColor(UI_INK_SOFT);
     gfx->setTextSize(2);
-    gfx->setCursor(CX - (strlen(d.name) + 2) * 6, 64);
+    gfx->setCursor(rowX, 64);
     gfx->printf("(%s)", d.name);
   }
+  drawTierTag(rowX + (spW ? spW + 8 : 0), 60, tier);
 
   // retrato grande animado
   if (pmd.loaded) drawPmdAct(PMD_IDLE, CX, 206, millis(), true, false, 4);
@@ -4798,12 +4850,7 @@ static void btlHpBar(int x, int y, int w, const Combatant &c, uint16_t shown) {
 // The tag for a wild foe worth stopping for, or nullptr. Only a WILD one: a
 // trainer's or a rival's creature cannot be caught, so its tier says nothing.
 const char *btlTierTag() {
-  if (!btlWild) return nullptr;
-  switch (DEX_TBL[btlFoe.dex].rarity) {
-    case R_LEGENDARIO: return T(S_TIER_LEGEND);
-    case R_RARO:       return T(S_TIER_RARE);
-    default:           return nullptr;
-  }
+  return btlWild ? tierLabel(lineRarity(btlFoe.dex)) : nullptr;
 }
 
 static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t who) {
@@ -4838,14 +4885,7 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
   }
   const char *tag = (who == 1) ? btlTierTag() : nullptr;
   if (tag) {   // below the plate, clear of the ailment text on its bottom edge
-    bool legend = DEX_TBL[c.dex].rarity == R_LEGENDARIO;
-    int tw = (int)strlen(tag) * 12 + 14;
-    gfx->fillRoundRect(tx - 8, ty + 38, tw, 24, 8, legend ? UI_BAR_WARN : 0x4C98);
-    gfx->drawRoundRect(tx - 8, ty + 38, tw, 24, 8, UI_INK);
-    gfx->setTextColor(UI_INK);
-    gfx->setTextSize(2);
-    gfx->setCursor(tx - 1, ty + 43);
-    gfx->print(tag);
+    drawTierTag(tx - 8, ty + 38, lineRarity(c.dex));
   }
   // a platform under each creature, so they stand in the scene rather than
   // floating over it
