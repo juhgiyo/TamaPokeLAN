@@ -235,6 +235,8 @@ While **awake**, per minute:
 | 🔵 Rare | ~27 % | ~45 % | 27 |
 | ⚪ Common | the rest | the rest | 47 |
 
+  A Rare or Legendary egg says so under the egg; a Common one says nothing.
+
   \* Legendaries only start appearing once you've **registered ≥ 25** Pokémon.
 - A daily **streak** and high **bond** push rare/legendary odds higher.
 - A clean **goodbye blesses** the next egg; a **run-away curses** it (forces Common).
@@ -298,6 +300,8 @@ that could only ever draw as a dex number would be a permanent defect.
 | ⚪ Evolved | 22 % |
 | ⚪ Common | the rest |
 
+- **Tag**: a wild Rare or Legendary carries a blue RARE or gold LEGENDARY tag
+  under its HP plate for the whole fight.
 - **Level**: within 5 either side of yours on normal; the whole 1–100 ladder on hard.
 - **Shiny**: exactly **1/4096** per encounter, flooring every IV at 20 without
   capping one that already rolled higher.

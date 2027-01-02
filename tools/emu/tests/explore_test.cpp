@@ -4,6 +4,7 @@
 #include "Arduino_GFX_Library.h"
 #include "Preferences.h"
 #include "pet.h"
+#include "species.h"
 #include <cstdio>
 
 uint32_t g_seed = 0xE7A0;
@@ -25,6 +26,12 @@ extern Pet pet;
 extern bool exploreOpen;
 extern uint8_t exploreRegion;
 extern int16_t wildDex;
+extern bool btlWild;
+extern Arduino_Canvas *gfx;
+const char *btlTierTag();
+void renderBattle();
+void render();
+extern bool battleOpen;
 
 static int bad = 0;
 static void ck(bool ok, const char *what) {
@@ -81,6 +88,50 @@ int main() {
   ck(startWildBattle(1, false), "an installed selected region starts an encounter");
   ck(wildDex >= REGIONS[1].lo && wildDex <= REGIONS[1].hi,
      "the encounter comes from the selected region, not the egg region");
+
+  // Every tier, through the real encounter and the real renderer. The pixel is
+  // on the tag's left padding, where only its fill colour can be.
+  int seen[4] = { 0 }, wrong = 0;
+  for (int i = 0; i < 1500; i++) {
+    if (!startWildBattle(0, false)) { wrong++; continue; }
+    uint8_t tier = DEX_TBL[wildDex].rarity;
+    if (seen[tier]++ >= 3) continue;
+    renderBattle();
+    uint16_t px = gfx->buffer()[132 * 466 + 78];
+    uint16_t want = tier == R_LEGENDARIO ? UI_BAR_WARN : 0x4C98;
+    bool tagged = tier >= R_RARO;
+    if ((btlTierTag() != nullptr) != tagged) wrong++;
+    if (tagged ? px != want : (px == UI_BAR_WARN || px == 0x4C98)) wrong++;
+  }
+  ck(seen[R_EVO] && seen[R_COMUN] && seen[R_RARO] && seen[R_LEGENDARIO],
+     "the sample met every tier");
+  ck(wrong == 0, "only a wild Rare or Legendary draws its tag, in its own colour");
+  while (DEX_TBL[wildDex].rarity != R_LEGENDARIO) startWildBattle(0, false);
+  btlWild = false;
+  ck(btlTierTag() == nullptr, "a legendary that is not wild has no tag");
+
+  // The egg's own label. It was drawn and then painted over by the panel behind
+  // it, so what counts is the pixels left at the END of the render.
+  battleOpen = false;
+  exploreOpen = false;
+  for (int d = 1; d <= 40; d++) pet.dbgHatchAs(d, false);
+  int eggs[4] = { 0 }, eggWrong = 0;
+  for (int i = 0; i < 3000 && !(eggs[R_COMUN] && eggs[R_RARO] && eggs[R_LEGENDARIO]); i++) {
+    pet.newEgg();
+    uint8_t tier = pet.eggRarity();
+    if (eggs[tier]++) continue;
+    render();
+    int gold = 0, blue = 0;
+    for (int y = 314; y < 336; y++)
+      for (int x = 100; x < 366; x++) {
+        uint16_t px = gfx->buffer()[y * 466 + x];
+        gold += px == UI_BAR_WARN;
+        blue += px == 0x4C98;
+      }
+    if ((gold > 50) != (tier == R_LEGENDARIO) || (blue > 50) != (tier == R_RARO)) eggWrong++;
+  }
+  ck(eggs[R_COMUN] && eggs[R_RARO] && eggs[R_LEGENDARIO], "the eggs covered every tier");
+  ck(eggWrong == 0, "a Rare or Legendary egg's label survives to the panel, a Common has none");
 
   printf("%s\n", bad ? "FAILURES" : "all good");
   return bad ? 1 : 0;

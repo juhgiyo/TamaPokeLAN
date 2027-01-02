@@ -166,6 +166,8 @@ enum StrId : uint8_t {
   S_WALLET_FMT,     // "Wallet: $%lu"
   S_MART_BUY_Q,     // buy confirm: "Buy %s?"
   S_MART_PRICE_FMT, // buy confirm sub-line: "COST: $%lu"
+  // Tag under a wild creature's plate. Not S_EGG_RARE/LEGEND: those say "egg".
+  S_TIER_RARE, S_TIER_LEGEND,
   STR_COUNT
 };
 
