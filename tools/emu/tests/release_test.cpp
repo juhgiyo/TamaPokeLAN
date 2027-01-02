@@ -28,6 +28,7 @@ int FakeSerial::available(){return 0;}
 String FakeSerial::readStringUntil(char){return String("");}
 void setup(); void loop(); void render();
 void partyTap(int16_t,int16_t); void boxTap(int16_t,int16_t);
+void onSwipeV(int dir); void uiTileGo(int i);
 uint8_t uiCurrentScreen();
 extern const char *const SCREEN_NAME[];
 extern uint32_t confirmUntil;
@@ -158,6 +159,48 @@ int main(){
     boxTap(SHEET_L_X, SHEET_BTN_Y);              // TO PARTY
     ck(party.count()==1 && party.slots[0].dex==143, "TO PARTY withdraws it");
     ck(party.boxCount()==0, "and the box slot is freed");
+  }
+
+  // ---- a FULL party gets the same sheet. It used to skip it, so a boxed
+  // creature could only be released by moving it into the party first.
+  {
+    auto full=[]{
+      clearAll();
+      for(int i=0;i<PARTY_SLOTS;i++) party.slots[i]=mon(10+i,20,"");
+      party.box[0]=mon(133,25,"EEVEE");
+      party.save(); party.boxSave();
+      partyOpen=true; boxOpen=true;
+      boxTap(SLOT_X(0), SLOT_Y(0));
+    };
+    full();
+    ck(boxDetail==1 && boxSel==0 && boxOpen, "a full party still opens the box sheet");
+    boxTap(SHEET_R_X, SHEET_BTN_Y);
+    boxTap(CONF_X, CONF_YES_Y);
+    ck(party.boxCount()==0 && party.count()==PARTY_SLOTS,
+       "RELEASE from the box works with a full party, and leaves the party alone");
+
+    full();
+    boxTap(SHEET_L_X, SHEET_BTN_Y);              // TO PARTY
+    ck(!boxOpen && partyOpen && boxSel==1, "TO PARTY on a full party asks who steps out");
+    ck(party.slots[2].dex==12 && party.box[0].dex==133, "and moves nothing until told");
+    partyTap(SLOT_X(2), SLOT_Y(2));
+    ck(party.slots[2].dex==133 && party.box[0].dex==12 && boxSel==0,
+       "picking a slot exchanges the two");
+
+    // a pending swap dies with the screen that announced it
+    full();
+    boxTap(SHEET_L_X, SHEET_BTN_Y);
+    ck(boxSel==1, "(a swap is pending)");
+    uiTileGo(2); uiTileGo(1);
+    partyTap(SLOT_X(2), SLOT_Y(2));
+    ck(party.slots[2].dex==12 && partyDetail==3, "leaving the party drops a pending swap");
+
+    full();
+    boxTap(SHEET_R_X, SHEET_BTN_Y);              // confirm up
+    onSwipeV(1);
+    ck(boxOpen && boxDetail==0 && !releaseConfirm, "swiping down closes the sheet, not the box");
+    onSwipeV(1);
+    ck(!boxOpen && partyOpen, "and a second swipe closes the box");
   }
 
   // ---- a released creature cannot leave a swap armed at an empty slot
