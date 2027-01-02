@@ -1339,7 +1339,8 @@ class App:
                 "ivHp": 0, "trAtk": 0, "trDef": 0, "trSpe": 0, "shiny": 0, "nick": "",
                 "stateVersion": 0, "fullness": 80, "joy": 80, "energy": 80, "hygiene": 100,
                 "poops": 0, "weight": 0, "bond": 0, "berryKnown": 0, "careMistakes": 0,
-                "evoDeclinedLv": 0, "lastLearnLevel": 0, "ageMinutes": 0,
+                "evoDeclinedLv": 0, "lastLearnLevel": 0, "farWait10": 0, "evoWait10": 0,
+                "ageMinutes": 0,
                 "moves": [0, 0, 0, 0], "empty": True}
 
     @classmethod
@@ -1356,6 +1357,7 @@ class App:
                           "trAtk", "trDef", "trSpe",
                           "fullness", "joy", "energy", "hygiene", "poops", "weight", "bond",
                           "berryKnown", "careMistakes", "evoDeclinedLv", "lastLearnLevel",
+                          "farWait10", "evoWait10",
                           "stateVersion"]
         vars_ = {}
         row = 0

@@ -181,8 +181,9 @@ static const char *ckptSlot(uint32_t generation, const char *a, const char *b) {
 static constexpr uint32_t PET_CORE_MAGIC = 0x31504B54UL;  // "TKP1"
 // v2 appended the pending party handover; see PET_TAIL_* below. v1 records
 // still read -- they simply have no tail, which is exactly "nothing waiting for
-// a party slot", the right default.
-static constexpr uint16_t PET_CORE_VERSION = 2;
+// a party slot", the right default. v3 appended the two declined-offer ages
+// after that; a shorter record leaves them 0, "nothing declined".
+static constexpr uint16_t PET_CORE_VERSION = 3;
 // Generous enough to read a record from a later build; see ckptRead().
 static constexpr size_t PET_CORE_CAP = 192;
 
@@ -248,7 +249,7 @@ static_assert(sizeof(PetCoreSnapshot) >= PET_FIXED, "PET_FIXED overruns the stru
 // the egg means they commit together or not at all, and there is no window and
 // no rule to get wrong.
 //
-// The PartyMon goes LAST because it grows: it has gained moves[] and then a
+// The PartyMon goes last in the v2 tail because it grows: it has gained moves[] and then a
 // whole care block, and Party::begin() migrates the party blob by length for
 // that reason. Its stored length travels with it so the same prefix rule
 // applies here.
@@ -256,7 +257,10 @@ static constexpr size_t PET_TAIL_KIND = PET_FIXED;          // u8  ceremony kind
 static constexpr size_t PET_TAIL_RSVD = PET_FIXED + 1;      // u8  reserved, 2-byte aligns the next
 static constexpr size_t PET_TAIL_MONLEN = PET_FIXED + 2;    // u16 stored sizeof(PartyMon)
 static constexpr size_t PET_TAIL_MON = PET_FIXED + 4;       // the record itself
-static constexpr size_t PET_BODY = PET_TAIL_MON + sizeof(PartyMon);
+// v3: u32 evoOfferAge, u32 farOfferAge, straight after the PartyMon. Found from
+// the STORED monLen, not this build's, so the PartyMon can still grow.
+static constexpr size_t PET_TAIL_OFFERS = PET_TAIL_MON + sizeof(PartyMon);
+static constexpr size_t PET_BODY = PET_TAIL_OFFERS + 8;
 static_assert(PET_BODY + CKPT_CRC <= PET_CORE_CAP, "raise PET_CORE_CAP");
 
 // Takes a validated blob and copies whatever body prefix the stored record and
@@ -762,6 +766,7 @@ void Pet::reviveFrom(const PartyMon &m) {
   hygiene = 100;
   poops = 0;
   frozen = true;
+  evoOfferAge = farOfferAge = 0;
   strncpy(nick, m.nick, sizeof(nick) - 1);
   nick[sizeof(nick) - 1] = 0;
   registerSpecies(speciesId);
@@ -773,6 +778,13 @@ void Pet::reviveFrom(const PartyMon &m) {
 // copy of this is the exact shape of CLAUDE.md § "A rule enforced in one path
 // but not its twin", and a field forgotten in one of them would silently blank
 // that field for whichever creature took that route.
+// What is left of a declined offer's wait, rounded up to PartyMon's 10 minutes.
+static uint8_t offerWait10(uint32_t offerAge, uint32_t age) {
+  if (offerAge <= age) return 0;
+  uint32_t steps = (offerAge - age + 9) / 10;
+  return steps > 255 ? 255 : (uint8_t)steps;
+}
+
 PartyMon Pet::toPartyMon() const {
   PartyMon m;
   m.dex = speciesId;
@@ -789,7 +801,7 @@ PartyMon Pet::toPartyMon() const {
   for (int i = 0; i < MOVE_SLOTS; i++) m.moves[i] = moves[i];
   strncpy(m.nick, nick, sizeof(m.nick) - 1);
   m.nick[sizeof(m.nick) - 1] = 0;
-  m.stateVersion = 1;
+  m.stateVersion = 2;
   m.fullness = fullness;
   m.joy = joy;
   m.energy = energy;
@@ -799,7 +811,10 @@ PartyMon Pet::toPartyMon() const {
   m.bond = bond;
   m.berryKnown = berryKnown ? 1 : 0;
   m.careMistakes = careMistakes;
-  m.evoDeclinedLv = evoDeclinedLv;
+  const bool capped = level() >= MAX_LEVEL;
+  m.evoDeclinedLv = (!capped && evoOfferAge > ageMinutes) ? level() : 0;
+  m.evoWait10 = capped ? offerWait10(evoOfferAge, ageMinutes) : 0;
+  m.farWait10 = offerWait10(farOfferAge, ageMinutes);
   m.lastLearnLevel = lastLearnLevel;
   m.ageMinutes = ageMinutes;
   return m;
@@ -838,7 +853,15 @@ bool Pet::switchTo(const PartyMon &m) {
     bond = m.bond;
     berryKnown = m.berryKnown != 0;
     careMistakes = m.careMistakes;
-    evoDeclinedLv = m.evoDeclinedLv;
+    // A record from before the waits can say "declined at 100", which was a dead
+    // end. It is simply offered again.
+    evoOfferAge = (m.evoDeclinedLv && m.evoDeclinedLv < MAX_LEVEL)
+                      ? (uint32_t)m.evoDeclinedLv * MINUTES_PER_LEVEL : 0;
+    farOfferAge = 0;
+    if (m.hasOfferWaits()) {
+      if (m.evoWait10) evoOfferAge = ageMinutes + m.evoWait10 * 10u;
+      if (m.farWait10) farOfferAge = ageMinutes + m.farWait10 * 10u;
+    }
     lastLearnLevel = m.lastLearnLevel;
   } else {
     // Banked before care state was stored, so its banked level is all there is.
@@ -852,7 +875,7 @@ bool Pet::switchTo(const PartyMon &m) {
     bond = 0;
     berryKnown = false;
     careMistakes = 0;
-    evoDeclinedLv = 0;
+    evoOfferAge = farOfferAge = 0;
     lastLearnLevel = level();   // do not replay every gate it already passed
   }
   strncpy(nick, m.nick, sizeof(nick) - 1);
@@ -1557,6 +1580,7 @@ void Pet::release() {
 }
 
 void Pet::hatch() {
+  evoOfferAge = farOfferAge = 0;   // the last creature's answers are not this one's
   speciesId = eggTarget;
   shiny = eggShiny;
   // IV del individuo (cada crianza es unica). Se tiran ANTES de resetear el
@@ -1923,6 +1947,8 @@ bool Pet::saveCoreSnapshot() {
   buf[PET_TAIL_RSVD] = 0;
   ckptWr16(buf + PET_TAIL_MONLEN, (uint16_t)sizeof(PartyMon));
   memcpy(buf + PET_TAIL_MON, &endedMon, sizeof(PartyMon));
+  ckptWr32(buf + PET_TAIL_OFFERS, evoOfferAge);
+  ckptWr32(buf + PET_TAIL_OFFERS + 4, farOfferAge);
 
   uint16_t total = ckptSeal(buf, PET_BODY, PET_CORE_MAGIC, PET_CORE_VERSION, nextGen);
   const char *key = ckptSlot(nextGen, "petA", "petB");
@@ -1972,8 +1998,13 @@ bool Pet::loadCoreSnapshot() {
   const size_t body = n - CKPT_CRC;
   endedKind = CER_NONE;
   endedMon = PartyMon();
+  evoOfferAge = farOfferAge = 0;
   if (body >= PET_TAIL_MON) {
     size_t monLen = ckptRd16(buf + PET_TAIL_MONLEN);
+    if (PET_TAIL_MON + monLen + 8 <= body) {
+      evoOfferAge = ckptRd32(buf + PET_TAIL_MON + monLen);
+      farOfferAge = ckptRd32(buf + PET_TAIL_MON + monLen + 4);
+    }
     if (monLen && PET_TAIL_MON + monLen <= body) {
       // Prefix rule again: a record from before PartyMon grew lands in the front
       // and the care block keeps its initialisers, which stateVersion 0 already

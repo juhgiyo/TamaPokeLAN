@@ -16,6 +16,7 @@
 #define HEART_MS 1500UL
 #define EVOLVE_ANIM_MS 5200UL              // animacion de evolucion (mas larga = mas epica)
 #define CEREMONY_MS 10000UL                // duracion de la despedida en pantalla
+#define OFFER_HOLD_MIN 1440   // "stay together", and "keep form" at MAX_LEVEL: ask again a day later
 #define FAREWELL_AGE_MIN (3UL * 24 * 60)   // se despide a los 3 dias de juego (en forma final)
 // Retiring a creature BEFORE it has earned its farewell costs the NEXT one a
 // day's worth of evolution. Derived from MINUTES_PER_LEVEL rather than written
@@ -428,10 +429,24 @@ public:
   // SHOWN? Public so a test can drive it without reconstructing canEvolveNow().
   bool evoTargetShowable() const;
   // el usuario decide en un dialogo; "mantener/quedaros" pospone y re-ofrece luego
-  bool wantEvolveButton() const { return canEvolveNow() && level() > evoDeclinedLv; }
-  bool wantFarewellButton() const { return canFarewellNow() && ageMinutes >= farDeclinedAge; }
-  void declineEvolve() { evoDeclinedLv = level(); }              // re-ofrece al subir de nivel
-  void declineFarewell() { farDeclinedAge = ageMinutes + 1440; } // re-ofrece dentro de 1 dia
+  bool wantEvolveButton() const { return canEvolveNow() && ageMinutes >= evoOfferAge; }
+  bool wantFarewellButton() const { return canFarewellNow() && ageMinutes >= farOfferAge; }
+  // "Not now", to either offer. Both hold it until an AGE and save, so the answer
+  // survives a restart and travels with the creature into the party and back.
+  // KEEP FORM asks again at the next level -- or, at MAX_LEVEL, where there is
+  // no next level and it used to mean never again, a day later.
+  void declineEvolve() {
+    evoOfferAge = level() < MAX_LEVEL ? (uint32_t)level() * MINUTES_PER_LEVEL
+                                      : ageMinutes + OFFER_HOLD_MIN;
+    save();
+  }
+  // Nothing to decline while it is not being offered: the menu's RETIRE asks the
+  // same question of a creature far too young for a farewell.
+  void declineFarewell() {
+    if (!wantFarewellButton()) return;
+    farOfferAge = ageMinutes + OFFER_HOLD_MIN;
+    save();
+  }
   // primera partida: el jugador elige inicial (Bulbasaur/Charmander/Squirtle)
   bool awaitingStarter() const { return starterPick; }
   void chooseStarter(int16_t dex) {
@@ -617,8 +632,8 @@ private:
   uint8_t mistakeCooldown = 0;
   uint8_t ticksSinceSave = 0;
   bool pendingSave = false;     // guardado periodico pendiente de volcar
-  uint8_t evoDeclinedLv = 0;    // "mantener forma": no ofrecer evolucion hasta subir de nivel
-  uint32_t farDeclinedAge = 0;  // "quedaros juntos": no ofrecer despedida hasta esta edad
+  // The age each declined offer comes back at; 0 = nothing declined.
+  uint32_t evoOfferAge = 0, farOfferAge = 0;
   bool starterPick = false;     // primera partida: esperando que el jugador elija inicial
   uint8_t evoPen = 0;           // levels added to this creature's evolution gate
   bool retirePending = false;   // an early retire is under way; newEgg() spends it

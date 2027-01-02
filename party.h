@@ -57,13 +57,23 @@ struct PartyMon {
   uint8_t poops = 0, weight = 0, bond = 0;
   uint8_t berryKnown = 0, careMistakes = 0;
   uint8_t evoDeclinedLv = 0, lastLearnLevel = 0;
+  // How much longer a declined offer stays away, in steps of 10 minutes: the
+  // farewell, and an evolution declined at MAX_LEVEL (below it, evoDeclinedLv
+  // says it exactly). Only valid from stateVersion 2. These two bytes were the
+  // compiler's padding, so the record did not grow -- but older builds never
+  // wrote them, and an older record can hold anything here.
+  uint8_t farWait10 = 0, evoWait10 = 0;
   // The real age. `level` stays as its cached mirror so every list, the battle
   // squad builder and the box screen keep reading one byte instead of dividing.
   uint32_t ageMinutes = 0;
 
   bool empty() const { return dex < 1; }
   bool hasCareState() const { return stateVersion >= 1; }
+  bool hasOfferWaits() const { return stateVersion >= 2; }
 };
+// On-disk format. An older build that meets a LONGER record reads the box as
+// whole records of its own size, i.e. as invented creatures.
+static_assert(sizeof(PartyMon) == 48, "PartyMon's stored size changed");
 
 class Party {
 public:
