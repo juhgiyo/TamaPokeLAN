@@ -966,7 +966,7 @@ done from here.
 - ~~Save backup~~ **done**. `EXPORT` prints the whole save as a block of
   `IMPORT <hex>` lines, and pasting that block back is the restore -- there is
   no second format to get wrong and no 2000-character line for a terminal to
-  mangle. About 3 KB, 38 lines with the redundant pet and player checkpoints.
+  mangle. About 4 KB with the 36-slot box and the redundant pet and player checkpoints.
   `save_test` prints the figure against `SAVE_TRANSFER_MAX` and fails once it
   passes three quarters of it: `saveExport()` returns 0 rather than truncating,
   so outgrowing the ceiling turns `EXPORT` into `EXPORT FAIL` -- and it would do
@@ -1021,7 +1021,7 @@ the volume curve. The amplitude scale in particular (`500 * vol`) is a guess at
 what sounds linear. This is part of what the soak test is for.
 
 **B. Storage and the box -- DONE.**
-- The box is 18 slots (3 pages of 6) under its OWN NVS key, not a bigger party
+- The box is 36 slots (6 pages of 6; 18 until 2027-01) under its OWN NVS key, not a bigger party
   blob. That was deliberate: growing the party blob changes its stride, and the
   length-based migration in `begin()` cannot tell a stride change from a
   slot-count change, so an existing party would have been read back misaligned.
@@ -1029,8 +1029,11 @@ what sounds linear. This is part of what the soak test is for.
   checks a pre-box save keeps its whole party and comes up with an empty box.
 - `swapPartyBox()` is one call for deposit, withdraw and exchange, since any of
   the two slots may be empty. Reached by tapping a party slot then BOX.
-- Room to grow: 6 + 18 records is 720 B against a ~4000 B single-blob limit, so
-  the box could reach ~120 before it would need splitting.
+- Growing it again: NVS space is the limit, not the single-blob size. A board
+  read `used=244 avail=260` with 18 slots, and a write needs room for a second
+  copy of the blob, so about 60 slots is the most to consider. `BOX_SLOTS_V1`
+  stays 18 for good, and a THIRD slot count needs its own case in
+  `Party::begin()` -- `box_test` covers the two that have existed.
 - A farewell now falls through party -> box, and only a full party AND a full
   box makes the player choose who to replace. That is what the box is for.
 

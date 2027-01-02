@@ -94,10 +94,10 @@ int main(){
   // emptiness over the real one. The party has always migrated by length; the
   // box did not, and nothing noticed because the record had never grown.
   {
-    const size_t oldStride = sizeof(PartyMon) - 12;   // any earlier, shorter layout
-    uint8_t old[oldStride * BOX_SLOTS];
+    const size_t oldStride = 30;      // the record before it carried care state
+    uint8_t old[oldStride * BOX_SLOTS_V1];
     memset(old, 0, sizeof(old));
-    for (int i=0;i<BOX_SLOTS;i++) {
+    for (int i=0;i<BOX_SLOTS_V1;i++) {
       PartyMon m = mk(30+i, 25+i);
       memcpy(old + i*oldStride, &m, oldStride);   // the leading fields only
     }
@@ -106,8 +106,8 @@ int main(){
     seed.end();
     Party g; g.begin();
     bool all = true;
-    for (int i=0;i<BOX_SLOTS;i++) if (g.box[i].dex != 30+i) all=false;
-    ck(g.boxCount()==BOX_SLOTS, "a box written at an older, shorter stride is not lost");
+    for (int i=0;i<BOX_SLOTS_V1;i++) if (g.box[i].dex != 30+i) all=false;
+    ck(g.boxCount()==BOX_SLOTS_V1, "a box written at an older, shorter stride is not lost");
     ck(all, "and every record lands at the right offset");
     ck(!g.box[0].hasCareState(),
        "a migrated record admits it predates care state rather than faking it");
@@ -117,6 +117,39 @@ int main(){
     ck(chk.getBytesLength("box") == sizeof(g.box),
        "and it is rewritten in the current layout, once");
     chk.end();
+  }
+
+  // The box as every board in the field has it: 18 full records. Growing
+  // BOX_SLOTS to 36 makes that size ALSO divide as 36 records of half a
+  // creature, so reading it wrong invents a box rather than merely losing one.
+  {
+    PartyMon old[BOX_SLOTS_V1];
+    for (int i=0;i<BOX_SLOTS_V1;i++) {
+      old[i] = mk(100+i, 10+i);
+      old[i].stateVersion = 1; old[i].ageMinutes = 600+i;
+      snprintf(old[i].nick, sizeof(old[i].nick), "N%d", i);
+    }
+    old[4] = PartyMon();                       // a hole stays a hole
+    Preferences seed; seed.begin("tamapoke", false);
+    seed.putBytes("box", old, sizeof(old));
+    seed.end();
+    Party g; g.begin();
+    bool same = true, rest = true;
+    for (int i=0;i<BOX_SLOTS_V1;i++) {
+      const PartyMon &a = g.box[i], &b = old[i];
+      if (a.dex!=b.dex || a.level!=b.level || a.ageMinutes!=b.ageMinutes ||
+          a.stateVersion!=b.stateVersion || strcmp(a.nick,b.nick)) same=false;
+    }
+    for (int i=BOX_SLOTS_V1;i<BOX_SLOTS;i++) if (!g.box[i].empty()) rest=false;
+    ck(same, "an 18-slot box keeps every creature in its own slot");
+    ck(rest && g.boxCount()==BOX_SLOTS_V1-1, "and the added slots come up empty");
+
+    // fill past the old end, and it must still be there after a reload
+    g.box[BOX_SLOTS-1] = mk(150, 70);
+    g.boxSave();
+    Party h; h.begin();
+    ck(h.box[BOX_SLOTS-1].dex==150 && h.box[0].dex==100 &&
+       h.boxCount()==BOX_SLOTS_V1, "the new slots are stored, beside the old ones");
   }
 
   printf("%s\n", bad?"FAILURES":"all good");
