@@ -3264,6 +3264,10 @@ void render() {
       for (auto &c : CRACK1) gfx->fillRect(x + c[0] * s, y + c[1] * s, s, s, INK_K);
     if (pet.eggCracks() >= 2)
       for (auto &c : CRACK2) gfx->fillRect(x + c[0] * s, y + c[1] * s, s, s, INK_K);
+    char reg[24];
+    snprintf(reg, sizeof(reg), T(S_POKEDEX_FMT), pet.registeredCount(), DEX_COUNT);
+    gfx->fillRect(0, 312, 466, 154, gNight ? UI_BG_NIGHT : UI_BG_DAY);
+    // After the panel fill, not before: it covers this row and used to erase it.
     if (pet.eggRarity() >= R_RARO) {
       const char *rar = (pet.eggRarity() == R_LEGENDARIO) ? T(S_EGG_LEGEND) : T(S_EGG_RARE);
       gfx->setTextColor(pet.eggRarity() == R_LEGENDARIO ? UI_BAR_WARN : 0x4C98);
@@ -3271,9 +3275,6 @@ void render() {
       gfx->setCursor(CX - strlen(rar) * 6, 316);
       gfx->print(rar);
     }
-    char reg[24];
-    snprintf(reg, sizeof(reg), T(S_POKEDEX_FMT), pet.registeredCount(), DEX_COUNT);
-    gfx->fillRect(0, 312, 466, 154, gNight ? UI_BG_NIGHT : UI_BG_DAY);
     gfx->setTextColor(inkColor());
     gfx->setTextSize(2);
     gfx->setCursor(CX - strlen(reg) * 6, 344);
@@ -4792,6 +4793,17 @@ static void btlHpBar(int x, int y, int w, const Combatant &c, uint16_t shown) {
   gfx->drawRoundRect(x, y, w, 14, 4, UI_INK);
 }
 
+// The tag for a wild foe worth stopping for, or nullptr. Only a WILD one: a
+// trainer's or a rival's creature cannot be caught, so its tier says nothing.
+const char *btlTierTag() {
+  if (!btlWild) return nullptr;
+  switch (DEX_TBL[btlFoe.dex].rarity) {
+    case R_LEGENDARIO: return T(S_TIER_LEGEND);
+    case R_RARO:       return T(S_TIER_RARE);
+    default:           return nullptr;
+  }
+}
+
 static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t who) {
   // the scenes are busy, so the name and bar sit on their own plate rather
   // than fighting the artwork for contrast
@@ -4821,6 +4833,17 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
     gfx->setTextColor(UI_BAR_BAD);
     gfx->setCursor(tx + 18, ty + 28);
     gfx->print(T(AIL_STR[c.ailment]));
+  }
+  const char *tag = (who == 1) ? btlTierTag() : nullptr;
+  if (tag) {   // below the plate, clear of the ailment text on its bottom edge
+    bool legend = DEX_TBL[c.dex].rarity == R_LEGENDARIO;
+    int tw = (int)strlen(tag) * 12 + 14;
+    gfx->fillRoundRect(tx - 8, ty + 38, tw, 24, 8, legend ? UI_BAR_WARN : 0x4C98);
+    gfx->drawRoundRect(tx - 8, ty + 38, tw, 24, 8, UI_INK);
+    gfx->setTextColor(UI_INK);
+    gfx->setTextSize(2);
+    gfx->setCursor(tx - 1, ty + 43);
+    gfx->print(tag);
   }
   // a platform under each creature, so they stand in the scene rather than
   // floating over it
