@@ -1787,7 +1787,14 @@ void onSwipeV(int dir) {
   if (trainOpen)    { if (back) trainOpen = false; return; }
   if (bagOpen)      { if (back) bagOpen = false; return; }
   if (movePickOpen) { if (back) movePickOpen = false; return; }
-  if (boxOpen)      { if (back) { boxOpen = false; boxSel = 0; } return; }
+  if (boxOpen) {
+    if (!back) return;
+    releaseConfirm = false;
+    if (boxDetail) { boxDetail = 0; return; }   // one level: sheet, then box
+    boxOpen = false;
+    boxSel = 0;
+    return;
+  }
   // Either minigame exits on a swipe, keeping what was earned. A swipe cannot
   // be confused with a ball hit -- the gesture resolver separates them -- which
   // the header tap no longer could once the ball became hittable up there.
@@ -1836,7 +1843,7 @@ void onSwipeV(int dir) {
   }
   if (playerOpen) { if (back) uiTileGo(TILE_PET); return; }
   if (partyOpen) {
-    if (partyDetail) { if (back) partyDetail = 0; return; }
+    if (partyDetail) { if (back) { partyDetail = 0; releaseConfirm = false; } return; }
     if (back) {
       if (partyPick) { partyPick = false; pet.clearEnded(); }
       uiTileGo(TILE_PET);
@@ -1896,9 +1903,10 @@ void renderMonSheet(const PartyMon &m, bool fromBox) {
   // is reset by swapping and swapping back.
   //
   // A box creature still goes to the party first: one rule per screen, and the
-  // swap is then offered from the party sheet like any other member.
-  bool leftOk = fromBox ? (party.firstFree() >= 0)
-                        : (pet.ceremony == CER_NONE && !pet.awaitingStarter());
+  // swap is then offered from the party sheet like any other member. With a full
+  // party the button stays live and asks who steps out, so the note above it is
+  // what happens next rather than why it is greyed.
+  bool leftOk = fromBox || (pet.ceremony == CER_NONE && !pet.awaitingStarter());
   const char *leftLbl = fromBox ? T(S_BOX_TAKE) : T(S_FOCUS);
   gfx->fillRoundRect(PDET_L_X, PDET_BTN_Y, PDET_L_W, PDET_BTN_H, 10,
                      leftOk ? UI_BAR_OK : UI_TRACK);
@@ -1917,7 +1925,7 @@ void renderMonSheet(const PartyMon &m, bool fromBox) {
                  PDET_BTN_Y + PDET_BTN_H / 2 - 4);
   gfx->print(T(S_RELEASE_BTN));
 
-  if (!leftOk) {
+  if (!leftOk || (fromBox && party.firstFree() < 0)) {
     const char *why = fromBox ? T(S_PARTY_FULL) : T(S_FOCUS_NOW);
     gfx->setTextColor(UI_BAR_WARN);
     gfx->setTextSize(1);
@@ -2143,6 +2151,7 @@ void partyTap(int16_t x, int16_t y) {
     boxOpen = true;                  // open the box, nothing picked yet
     boxPage = 0;
     boxSwapFrom = 0;
+    boxSel = 0;                      // back to the box drops a pending swap
     sfxPlay(SFX_TAP);
     return;
   }
@@ -2158,6 +2167,7 @@ void partyTap(int16_t x, int16_t y) {
       pet.clearEnded();
     }
     partyOpen = false;
+    boxSel = 0;
     sfxPlay(SFX_TAP);
     return;
   }
@@ -2827,6 +2837,10 @@ void uiTileGo(int i) {
   exploreOpen = gymOpen = partyOpen = galleryOpen = playerOpen = false;
   boxOpen = false;
   boxDetail = partyDetail = 0;
+  // A pending swap must not outlive the screen that announced it: coming back
+  // later, the first tap on a slot would trade that creature away unasked.
+  boxSel = boxSwapFrom = 0;
+  releaseConfirm = false;
   galleryDetail = 0;
   martOpen = false;
   martConfirmItem = ITEM_NONE;
@@ -6989,7 +7003,13 @@ void boxTap(int16_t x, int16_t y) {
     if (releaseConfirm) { monSheetConfirmTap(x, y, true); return; }
     if (monSheetBtn(x, y, true)) {          // TO PARTY
       int free = party.firstFree();
-      if (free < 0) { sfxPlay(SFX_DENY); return; }
+      if (free < 0) {                       // full: go choose who steps out
+        boxSel = boxDetail;
+        boxDetail = 0;
+        boxOpen = false;
+        sfxPlay(SFX_TAP);
+        return;
+      }
       party.swapPartyBox((uint8_t)free, boxDetail - 1);
       boxDetail = 0;
       boxSel = 0;
@@ -7021,16 +7041,10 @@ void boxTap(int16_t x, int16_t y) {
       sfxPlay(SFX_MEDAL);
       return;
     }
-    // Otherwise open its SHEET. It used to go straight to the party, which is a
-    // lot to happen from one tap and left nowhere to put RELEASE; the sheet
-    // offers TO PARTY explicitly and shows what you are about to move.
+    // Otherwise open its SHEET, whether or not the party has room. A full party
+    // used to skip it and go straight to picking who steps out, so RELEASE was
+    // out of reach exactly when a player is short of space.
     if (party.box[idx].empty()) { sfxPlay(SFX_DENY); return; }
-    if (party.firstFree() < 0) {
-      boxSel = idx + 1;          // party is full: go choose who steps out
-      boxOpen = false;
-      sfxPlay(SFX_TAP);
-      return;
-    }
     boxDetail = idx + 1;
     releaseConfirm = false;
     sfxPlay(SFX_TAP);

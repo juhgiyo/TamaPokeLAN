@@ -440,7 +440,8 @@ accept it.
   its sheet, where RELEASE removes it permanently. It asks first, every time,
   and the creature does not fall into the box — the one way to free a slot
   without something taking its place. A box slot opens the same sheet rather
-  than jumping straight into the party; **TO PARTY** does that instead.
+  than jumping straight into the party; **TO PARTY** does that instead, and with
+  a full party it asks who to swap out.
 - With a full party you're taken straight to the party screen to pick who the
   newcomer replaces, or to let it go. Nothing is ever overwritten silently.
 
