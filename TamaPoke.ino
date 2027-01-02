@@ -700,6 +700,26 @@ static inline bool btlCellHit(int i, int16_t x, int16_t y) {
   return x >= BTL_HIT_X0(i) && x <= BTL_HIT_X1(i) &&
          y >= BTL_HIT_Y0(i) && y <= BTL_HIT_Y1(i);
 }
+// The switch list shares that space, but a squad is up to SIX: past four it goes
+// to three columns so everybody is on the panel at once. It used to stop at four,
+// and the last two could be in the fight and never be chosen. Drawing and tapping
+// both ask here. Same rows as above, and the columns tile the same way.
+static int btlSwitchCols() { return btlSquadN > 4 ? 3 : 2; }
+static int btlSwitchW() { return btlSwitchCols() == 3 ? 106 : BTL_CELL_W; }
+static int btlSwitchX(int i) {
+  int cols = btlSwitchCols();
+  return BTL_GRID_X + (i % cols) * (btlSwitchW() + (cols == 3 ? 5 : 8));
+}
+static int btlSwitchRow(int i) { return (i / btlSwitchCols()) * 2; }   // as a BTL_CELL_Y index
+int btlSwitchAt(int16_t x, int16_t y) {
+  int gap = btlSwitchCols() == 3 ? 5 : 8;
+  for (int i = 0; i < btlSquadN; i++) {
+    int x0 = btlSwitchX(i) - gap / 2, r = btlSwitchRow(i);
+    if (x >= x0 && x < x0 + btlSwitchW() + gap &&
+        y >= BTL_HIT_Y0(r) && y <= BTL_HIT_Y1(r)) return i;
+  }
+  return -1;
+}
 #define TRAIN_X 73
 #define TRAIN_Y 96
 #define TRAIN_W 320
@@ -4611,6 +4631,19 @@ static void btlUseItem(ItemKey k) {
   btlResolve(0);   // using an item costs the turn, as it does in the real games
 }
 
+// Who comes on when `at` goes down: the next one still standing, wrapping round
+// to the front, or -1 when nobody is left. Everything that replaces a fainted
+// creature asks this, and so does the check for whether the fight is over. "The
+// next index" was the old answer, right only while nobody had switched: going to
+// the last slot and fainting there lost the fight with a healthy team behind it.
+static int btlNextStanding(const Combatant *squad, uint8_t n, uint8_t at) {
+  for (uint8_t k = 1; k < n; k++) {
+    uint8_t i = (uint8_t)((at + k) % n);
+    if (!squad[i].fainted()) return i;
+  }
+  return -1;
+}
+
 // One exchange: both sides act in speed order, then burn/poison chip.
 static void btlResolve(uint8_t yourMove) {
   TurnLog lg;
@@ -4685,7 +4718,8 @@ static void btlResolve(uint8_t yourMove) {
   // Someone went down. The replacement is NOT swapped in here -- that made the
   // change instant and read as a jump cut. Flag it, let the sprite drop out of
   // frame, and swap when the player dismisses the message.
-  if (btlFoe.fainted() && btlLink && btlFoeAt + 1 < btlFoeSquadN) {
+  if (btlFoe.fainted() && btlLink &&
+      btlNextStanding(btlFoeSquad, btlFoeSquadN, btlFoeAt) >= 0) {
     btlFaintUntil[1] = millis() + BTL_FAINT_MS;
     btlSwapWho = 1;
     return;
@@ -4695,7 +4729,8 @@ static void btlResolve(uint8_t yourMove) {
     btlSwapWho = 1;
     return;
   }
-  if (btlYou.fainted() && btlSquadAt + 1 < btlSquadN) {
+  if (btlYou.fainted() &&
+      btlNextStanding(btlSquad, btlSquadN, btlSquadAt) >= 0) {
     btlFaintUntil[0] = millis() + BTL_FAINT_MS;
     btlSwapWho = 0;
     return;
@@ -5065,14 +5100,15 @@ void renderBattle() {
   } else if (btlMenu == 2) {
     drawBtlBack();
     // who to bring on instead; the current one and anything fainted is inert
-    for (uint8_t i = 0; i < btlSquadN && i < 4; i++) {
-      int x = BTL_CELL_X(i), y = BTL_CELL_Y(i);
+    const int w = btlSwitchW();
+    for (uint8_t i = 0; i < btlSquadN; i++) {
+      int x = btlSwitchX(i), y = BTL_CELL_Y(btlSwitchRow(i));
       const Combatant &m = (i == btlSquadAt) ? btlYou : btlSquad[i];
       bool usable = (i != btlSquadAt) && !m.fainted();
-      gfx->fillRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, usable ? UI_BG_DAY : UI_TRACK);
-      gfx->drawRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, usable ? UI_INK : 0x8410);
+      gfx->fillRoundRect(x, y, w, BTL_CELL_H, 10, usable ? UI_BG_DAY : UI_TRACK);
+      gfx->drawRoundRect(x, y, w, BTL_CELL_H, 10, usable ? UI_INK : 0x8410);
       gfx->setTextColor(usable ? UI_INK : 0x8410);
-      gfx->setTextSize(strlen(m.name) <= 11 ? 2 : 1);
+      gfx->setTextSize((int)strlen(m.name) * 12 <= w - 14 ? 2 : 1);
       gfx->setCursor(x + 10, y + 8);
       gfx->print(m.name);
       gfx->setTextSize(1);
@@ -5114,11 +5150,9 @@ static void btlDoSwap() {
   uint32_t now = millis();
   if (btlSwapWho == 1 && btlLink) {
     btlFoeSquad[btlFoeAt] = btlFoe;
-    // the next one still standing, not simply the next index
-    uint8_t nxt = btlFoeAt;
-    while (++nxt < btlFoeSquadN && btlFoeSquad[nxt].fainted()) {}
-    if (nxt >= btlFoeSquadN) { btlSwapWho = -1; return; }
-    btlFoeAt = nxt;
+    int nxt = btlNextStanding(btlFoeSquad, btlFoeSquadN, btlFoeAt);
+    if (nxt < 0) { btlSwapWho = -1; return; }
+    btlFoeAt = (uint8_t)nxt;
     btlFoe = btlFoeSquad[btlFoeAt];
     btlHpShown[1] = btlFoe.hp;
     btlSyncSprite(1, btlFoe);
@@ -5137,7 +5171,9 @@ static void btlDoSwap() {
     btlSay(T(S_BTL_SENDS), t.name, btlFoe.name);
   } else if (btlSwapWho == 0) {
     btlSquad[btlSquadAt] = btlYou;     // remember how battered it was
-    btlSquadAt++;
+    int nxt = btlNextStanding(btlSquad, btlSquadN, btlSquadAt);
+    if (nxt < 0) { btlSwapWho = -1; return; }
+    btlSquadAt = (uint8_t)nxt;
     btlYou = btlSquad[btlSquadAt];
     btlHpShown[0] = btlYou.hp;
     btlSyncSprite(0, btlYou);
@@ -5335,8 +5371,9 @@ void battleTap(int16_t x, int16_t y) {
   }
   if (btlMenu == 2) {
     if (btlBackTap(x, y)) return;
-    for (uint8_t i = 0; i < btlSquadN && i < 4; i++) {
-      if (!btlCellHit(i, x, y)) continue;
+    int hit = btlSwitchAt(x, y);
+    if (hit >= 0) {
+      uint8_t i = (uint8_t)hit;
       const Combatant &m = (i == btlSquadAt) ? btlYou : btlSquad[i];
       if (i == btlSquadAt || m.fainted()) { sfxPlay(SFX_DENY); return; }
       sfxPlay(SFX_TAP);
