@@ -148,6 +148,8 @@ bool usbPresent() { return true; }
 void pwrSetup() {}
 void pwrPoll() {}
 bool pwrShortPressed() { return false; }
+bool batSetCharge(long) { return false; }
+void batPrintCharger() {}
 uint32_t pwrBadReads() { return 0; }
 // There is no PMU here, so neither of these can ever fire. What the firmware
 // does when they do is a hardware path -- see the flush in loop() -- and faking

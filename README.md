@@ -727,6 +727,7 @@ runaway-ready state) · `WIPE` (factory reset → new game) · `BEEP` (audio tes
 `BAG` (list it) · `GIVE <key> [n]` (stock it) · `WILD` / `WILD HARD` (force an
 encounter) ·
 `TIME <epoch>` / `RTCSET <epoch>` · `HEALTH` (uptime + heap for the soak test) ·
+`BAT` (charger settings; `BAT 500` charges faster, **only for a battery rated for 500 mA or more**; `BAT 200` undoes it) ·
 `TOUCH` (touch latency counters; prints and resets) · `TOUCH LOG` (print each press) ·
 `LS` / `PUT` (SD files).
 

@@ -11,6 +11,8 @@
 #define XPOWERS_AXP2101_PKEY_LONG_IRQ (1u << 10)
 #define XPOWERS_AXP2101_PKEY_SHORT_IRQ (1u << 11)
 
+enum { XPOWERS_AXP2101_CHG_CUR_200MA = 8, XPOWERS_AXP2101_CHG_CUR_500MA = 11 };
+
 struct FakePmuBus {
   uint32_t latched = 0;   // what the chip is holding
   int failReg = -1;       // this status register's reads fail (3 = all of them)
@@ -33,6 +35,10 @@ struct XPowersPMU {
   bool isPekeyLongPressIrq() { return bit(XPOWERS_AXP2101_PKEY_LONG_IRQ); }
   bool isDropWarningLevel1Irq() { return bit(XPOWERS_AXP2101_WARNING_LEVEL1_IRQ); }
   bool isDropWarningLevel2Irq() { return bit(XPOWERS_AXP2101_WARNING_LEVEL2_IRQ); }
+  uint8_t chg = XPOWERS_AXP2101_CHG_CUR_200MA;
+  int chgWrites = 0;
+  bool setChargerConstantCurr(uint8_t o) { chg = o; chgWrites++; return true; }
+  uint8_t getChargerConstantCurr() { return chg; }
   void setBLDO1Voltage(int) {}
   void enableBLDO1() {}
   bool isBatteryConnect() { return true; }

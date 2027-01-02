@@ -480,6 +480,12 @@ On hardware, verify over the serial console (115200):
   PMU status reads (each used to count as a PWR press and blank the screen) and
   how often PWR has switched the screen off. Open the port with DTR and RTS both
   left ASSERTED: dropping DTR first is the chip's reset signal and wipes them
+- `BAT` prints the charger's settings: `set` is the charge current, `usblimit`
+  what it may draw from USB, and `inputlimited`/`hotlimited` say whether either
+  is holding it back. `BAT 500` raises the current from the chip's own 200 mA and
+  `BAT 200` puts it back. It is remembered per board, outside the save, so `WIPE`
+  and `IMPORT` leave it alone. **500 is only for a battery rated for it** (about
+  1000 mAh and up); never make it the default, since a board cannot tell us
 - `SPEC <dex>` `LVL <n>` `IV <a> <d> <s> <h>` `HATCH` `SHINY` `EGGS` (20 eggs) `GAL`
 - `MISS <n>` set the care mistakes (`desc=` on STATS); each one delays every
   evolution by a level, so `MISS 0` forgives a neglected start
