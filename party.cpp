@@ -73,15 +73,29 @@ void Party::begin() {
         memcpy(box, tmp, sizeof(box));
       free(tmp);
     }
-  } else if (boxStored && boxStored % BOX_SLOTS == 0 && boxStored < sizeof(box)) {
+  } else if (boxStored && boxStored % sizeof(PartyMon) == 0) {
+    // Our own record with FEWER SLOTS: the box as it was at BOX_SLOTS_V1. This
+    // must come before the stride test below, because 18 records of 48 bytes
+    // also divide evenly by 36, and would be read as 36 records of 24 -- a box
+    // full of invented creatures. Loaded straight into the front, the rest stay
+    // empty, and the next boxSave() stores the new size.
+    prefs.getBytes("box", box, sizeof(box));
+  } else if (boxStored && boxStored < sizeof(box) &&
+             (boxStored % BOX_SLOTS_V1 == 0 || boxStored % BOX_SLOTS == 0)) {
     // A SHORTER stride, i.e. a blob written before PartyMon grew. The party
     // above has always had this path; the box did not, so the first time the
     // record gained a field every stored box would have read as empty and been
     // overwritten by the next boxSave(). Same migration, same reasoning.
-    size_t oldStride = boxStored / BOX_SLOTS;
+    //
+    // Which slot count it had follows from the size: read a blob of BOX_SLOTS
+    // records as V1 ones and each would come out longer than a whole PartyMon.
+    int oldSlots = (boxStored % BOX_SLOTS_V1 == 0 &&
+                    boxStored / BOX_SLOTS_V1 < sizeof(PartyMon))
+                       ? BOX_SLOTS_V1 : BOX_SLOTS;
+    size_t oldStride = boxStored / oldSlots;
     uint8_t old[sizeof(box)];
     prefs.getBytes("box", old, boxStored);
-    for (int i = 0; i < BOX_SLOTS; i++)
+    for (int i = 0; i < oldSlots; i++)
       memcpy(&box[i], old + i * oldStride, oldStride);
     boxSave();   // rewrite in the current layout so this only happens once
   }

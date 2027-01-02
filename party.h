@@ -14,7 +14,13 @@
 // and the length-based migration in begin() cannot tell a stride change from a
 // slot-count change, so an existing party would be read back misaligned. A new
 // key is purely additive and cannot corrupt anything.
-#define BOX_SLOTS 18
+//
+// 36 is set by NVS, not by RAM or the screen: every boxSave() needs room for a
+// second copy of the whole blob. About 60 would still fit, with little to spare.
+#define BOX_SLOTS 36
+// How many slots every box had before that. Party::begin() needs it to tell a
+// box with fewer SLOTS from one with a shorter RECORD; never change it.
+#define BOX_SLOTS_V1 18
 #define MOVE_SLOTS 4    // the same four every trainer gets in the real games
 
 // A stored creature -- one of the six that fight, or one in the box.

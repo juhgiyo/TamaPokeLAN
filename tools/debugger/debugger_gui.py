@@ -61,7 +61,7 @@ BUG_REPORT_LOG_LINES = 50
 # of these wrong just means offering slightly too few/many blank rows to
 # edit, not encoding anything incorrectly.
 PARTY_SLOTS_UI = 6
-BOX_SLOTS_UI = 18
+BOX_SLOTS_UI = 36
 RIVAL_CAP_UI = 10
 
 # How many queued serial events _pump_queue will process in one Tk tick
